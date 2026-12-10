@@ -49,7 +49,7 @@ Year by year for the Same-Day Breakout: 2019 -4%, 2020 +31%, 2021 +22%, 2022 +12
 - `UB[t] = max(open, prev_close) × (1 + sigma[t])`.
 - `VWAP[t]` = session VWAP, `sum(typical_price × volume) / sum(volume)` over bars so far, where `typical_price = (high + low + close) / 3`.
 
-**Decision times:** when the bars ending 10:00, 10:30, 11:00 … 15:30 complete, on full sessions only. Skip half days and any session with missing bars.
+**Decision times:** when the bars ending 10:30, 11:30, 12:30, 13:30, 14:30 and 15:30 complete (hourly; this is the schedule the backtest actually used), on full sessions only. Skip half days and any session with missing bars.
 
 1. **Entry:**
    - Condition: flat and QQQ's bar close > `UB[t]`.
