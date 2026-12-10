@@ -73,7 +73,8 @@ class ReadOnlyFeeds:
 
     def account(self):
         raw = self.get('alpaca', '/v2/account')
-        keys = ('equity', 'last_equity', 'cash', 'buying_power', 'non_marginable_buying_power', 'crypto_status', 'currency', 'status', 'trading_blocked', 'account_blocked', 'trade_suspended_by_user', 'shorting_enabled')
+        keys = ('equity', 'last_equity', 'cash', 'buying_power', 'non_marginable_buying_power', 'crypto_status', 'currency', 'status', 'trading_blocked', 'account_blocked', 'trade_suspended_by_user', 'shorting_enabled',
+                'multiplier', 'daytrade_count', 'pattern_day_trader')
         return {**{k: raw.get(k) for k in keys}, 'account_ref': sha256((self.broker_url + ':' + raw['id']).encode()).hexdigest(), 'mode': 'live' if self.broker_url == 'https://api.alpaca.markets' else 'paper'}
 
     def positions(self):
@@ -89,7 +90,7 @@ class ReadOnlyFeeds:
         raw = self.get('alpaca', '/v2/clock')
         return {k: raw.get(k) for k in ('timestamp', 'is_open', 'next_open', 'next_close')}
 
-    def stock_bars(self, symbols, minutes, start, end, sessions=None, *, required=True):
+    def stock_bars(self, symbols, minutes, start, end, sessions=None, *, required=True, feed=None):
         """Fetch ordered, completed regular-session bars without filling missing trades.
 
         Intraday candles must align to their session open. Daily candles (1440)
@@ -100,13 +101,16 @@ class ReadOnlyFeeds:
         with no completed candle fails the read unless ``required`` is False
         (the leader daily frame, not a readiness gate), in which case it is simply absent from the result.
         """
+        feed = self.feed if feed is None else feed
+        if feed not in ('iex', 'sip'):
+            raise ValueError('Unsupported stock feed')
         output = defaultdict(list)
         wanted = set(symbols)
         if not wanted or len(wanted) != len(symbols) or not isinstance(minutes, int) or minutes <= 0:
             raise ValueError('Invalid stock bar request')
         timeframe = '1Day' if minutes == 1440 else f'{minutes}Min'
         params = {'symbols': ','.join(symbols), 'timeframe': timeframe, 'start': start.isoformat(),
-                  'end': end.isoformat(), 'adjustment': 'split', 'feed': self.feed, 'sort': 'asc', 'limit': 10000}
+                  'end': end.isoformat(), 'adjustment': 'split', 'feed': feed, 'sort': 'asc', 'limit': 10000}
         seen, last_at = set(), {}
         for _ in range(64):
             raw = self.get('stocks', '/v2/stocks/bars', params)
