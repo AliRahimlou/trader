@@ -35,19 +35,25 @@ the reference code. Live fills, IEX-vs-SIP data differences and costs will diffe
   `PIVOT_BREAKOUT_SCHEDULE` (`reference` default, `half_hourly`), `PIVOT_BREAKOUT_LIVE_FEED`
   (default `iex`), `PIVOT_BREAKOUT_HISTORY_FEED` (default `sip`).
 
-## Backtest (reference code, 5-minute bars, all equity per trade)
+## Backtest (engine replay on real prices, 5-minute bars, all equity per trade)
+
+The live engine's own signal code (`pivot/breakout.py`, `simulate_session`) was replayed over
+Alpaca SIP QQQ 5-minute bars from 2019-02 to 2026-12-09, with each trade priced on the actual
+TQQQ or SQQQ 5-minute open at the entry and exit bars. On 1,953 of 1,972 sessions it made exactly the
+same trades as the original research backtest; the 19 differences are sessions where the research
+script used incomplete bars or a half-day close that the engine deliberately skips.
 
 | Variant | Cost per side | CAGR | Max drawdown |
 | --- | --- | --- | --- |
-| Long + short (default) | 0.03% | 21.9% | −19.2% |
-| Long + short | 0.06% | 11.1% | −24.9% |
-| Long only | 0.03% | 16.0% | −12.9% |
+| Long + short (default), engine replay | 0.03% | 22.9% | −18.9% |
+| Long + short, engine replay | 0.06% | 12.1% | −24.7% |
+| Long only, research backtest | 0.03% | 16.0% | −12.9% |
 
-Long-only traded about 80 times a year with a 49% win rate; long + short about 153 times a year.
-The most recent 12 months were modest. Costs matter: doubling the per-side cost roughly halves the
-long + short CAGR. `research/breakout_backtest.py` re-runs the strategy offline from a JSON file of
-5-minute bars using the same signal functions as the live engine; its unit tests use synthetic
-data only and do not reproduce or validate these numbers.
+Engine replay by year at 0.03%: 2019 −15%, 2020 +72%, 2021 +37%, 2022 +29%, 2023 +37%, 2024 +7%,
+2025 +22%, 2026 (to Dec 9) +9%. Long + short trades about 153 times a year. Costs matter: doubling
+the per-side cost roughly halves the CAGR. Past results are not a guarantee. `research/breakout_backtest.py`
+re-runs the strategy offline from a JSON file of 5-minute bars using the same signal functions as the
+live engine; its unit tests use synthetic data only.
 
 ## Order safety
 
