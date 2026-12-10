@@ -2,7 +2,7 @@
 
 ## Access
 
-The hosted app is at **https://media.mytap.net/pivot/**. The existing password-protected Caddy route is retained. The public app and its account/API routes require the same login. The service connects outbound to Alpaca and InsightSentry; API keys stay in private configuration on AllSpark and are never committed to GitHub or built into the browser.
+The hosted app is at **https://media.mytap.net/pivot/**. Since 2026-12-10 the Caddy route has no login, at the owner's request: anyone with the link can open the app and its account/API routes, including the Live and settings controls. To restore the login, put back the `basic_auth` block in the `/pivot/*` handler of AllSpark's Caddyfile (a backup of the previous file is kept beside it) and reload Caddy. The service connects outbound to Alpaca and InsightSentry; API keys stay in private configuration on AllSpark and are never committed to GitHub or built into the browser.
 
 AllSpark runs the worker independently of the laptop, with automatic container restart. AllSpark itself and its internet connection must remain available. The laptop trading worker is retired during migration to prevent duplicate account management. The hosted installation starts with Live money Off; enable it yourself in the hosted interface after reviewing the rules.
 

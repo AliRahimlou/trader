@@ -24,7 +24,7 @@ Each engine has its own durable maximum of **two new entry attempts per New York
 
 ## Hosted app
 
-Open [Pivot on AllSpark](https://media.mytap.net/pivot/) using the existing login. AllSpark runs independently of the laptop. The [hosting guide](docs/allspark-hosting.md) explains remote updates: commit to GitHub `main`, and the installed updater builds and tests the release, briefly holds new entries, and verifies that there are no open positions, orders or active trade before switching versions. Routine updates preserve the saved Live money setting; a changed execution policy requires owner review in the app. Update status appears in the app footer. Credentials and runtime databases stay on the server.
+Open [Pivot on AllSpark](https://media.mytap.net/pivot/); it has no login (removed at the owner's request on 2026-12-10), so anyone with the link can view it and use its Live and settings controls. AllSpark runs independently of the laptop. The [hosting guide](docs/allspark-hosting.md) explains remote updates: commit to GitHub `main`, and the installed updater builds and tests the release, briefly holds new entries, and verifies that there are no open positions, orders or active trade before switching versions. Routine updates preserve the saved Live money setting; a changed execution policy requires owner review in the app. Update status appears in the app footer. Credentials and runtime databases stay on the server.
 
 See the [deployment verification](docs/allspark-deployment-audit.md) for the installed runtime, migration and test evidence.
 
