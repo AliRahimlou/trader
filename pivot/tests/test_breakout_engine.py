@@ -706,6 +706,17 @@ def test_goal_tracker_uses_deposits_when_known(rig):
     assert goal['progress_pct'] == '40.0'
 
 
+def test_goal_tracker_does_not_count_the_starting_deposit_twice(rig):
+    class Feeds:
+        def get(self, provider, path, params=None):
+            return [{'id': '1', 'activity_type': 'CSD', 'net_amount': '100', 'date': '2026-04-02'},
+                    {'id': '2', 'activity_type': 'CSD', 'net_amount': '25', 'date': '2026-12-11'}]
+    tracker = DepositTracker(Feeds())
+    assert tracker.refresh() == Decimal('25.00')
+    goal = goal_view({'equity': '116.62'}, rig.engine.bstore, tracker)
+    assert goal['trading_pnl_since_start'] == '-8.38'
+
+
 def test_deposit_tracker_failure_leaves_value_unknown():
     class Feeds:
         def get(self, *args, **kwargs):

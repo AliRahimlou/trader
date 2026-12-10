@@ -1142,6 +1142,11 @@ class DepositTracker:
                 for row in page:
                     if row.get('activity_type') not in ('CSD', 'CSW') or row.get('status', 'executed') != 'executed':
                         continue
+                    # Non-trade activities carry only a date; the broker's 'after' filter can still
+                    # return the start day itself. The start-day deposit is the $100 start equity.
+                    day = str(row.get('date') or row.get('transaction_time') or '')[:10]
+                    if day and day <= self.start_date:
+                        continue
                     total += decimal(row.get('net_amount'))
                 if len(page) < 100:
                     break
