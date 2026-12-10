@@ -4,6 +4,7 @@ import {readinessView,readinessAction,readinessMarkup,readinessKey,readinessTime
 import {dailyReviewView,dailyReviewMarkup,fetchDailyReview,previousReviewDay,reviewDay,validReviewDay} from './daily-review.mjs';
 import {chartWidth,defaultTheme,drawPriceChart,drawVixChart,levelsTableRows,chartStatus} from './chart.mjs';
 import {liveTradeMarkup,liveTradeView,lastTradeMarkup,LIVE_POLL_MS} from './live-trade.mjs';
+import {breakoutMarkup} from './breakout.mjs';
 const localPreview = location.port === '5173' && ['127.0.0.1','localhost'].includes(location.hostname);
 const api = localPreview ? new URL(`http://${location.hostname}:8011/api/`) : new URL('./api/',document.baseURI);
 const $ = id => document.getElementById(id);
@@ -15,6 +16,7 @@ let strategySaving=false,rangeDirty=false,strategyError='',pendingStrategy=null,
 let cryptoRechecking=false,cryptoRecheckMessage='',cryptoRecheckCompleted=false;
 let liveReviewFingerprint=null,strategyReviewFingerprint=null;
 let readinessRendered=null,readinessAnnounced='';
+let breakoutRendered=null;
 let dailySelectedDay=null,dailyHistory=null,dailyReviewLoading=false,dailyReviewError='',dailyReviewGeneration=0;
 // Live trade card: display only. The snapshot carries it; while a trade is open a lighter
 // read refreshes it every few seconds. Nothing here can change a trade or an order.
@@ -317,6 +319,7 @@ function formChanged() {
 }
 function render() {
   const s=snapshot; if(!s)return;const now=displayClock.now();
+  {const html=breakoutMarkup(s.breakout),card=$('breakout-card');if(card&&html!==breakoutRendered){card.innerHTML=html;breakoutRendered=html;}}
   renderStrategyFamilies();
   renderStrategyControls();
   renderReadiness();

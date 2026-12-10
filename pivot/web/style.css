@@ -467,3 +467,9 @@ footer{padding:16px 0 30px;color:var(--muted);font-size:12px;display:flex;justif
   dialog{padding:20px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* Same-Day Breakout card (display only) */
+.breakout-goal{margin-top:12px}
+.goal-bar{height:10px;border-radius:6px;background:var(--surface-soft);border:1px solid var(--border);overflow:hidden;margin:6px 0}
+.goal-bar>span{display:block;height:100%;background:var(--accent)}
+.breakout-levels{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:12px}
+.breakout-levels>div{display:flex;flex-direction:column;gap:2px}
