@@ -22,6 +22,8 @@ ALERT_KINDS = frozenset({
     'strategy_paused', 'execution_needs_attention', 'partial_entry_needs_attention',
     'order_rejected', 'order_not_found', 'crypto_order_not_found', 'incident_opened',
     'protection_failed', 'exit_needs_attention',
+    # Same-Day Breakout: every incident stops new entries for the day and is alerted.
+    'breakout_incident',
 })
 
 

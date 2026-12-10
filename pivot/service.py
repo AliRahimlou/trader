@@ -81,6 +81,20 @@ class Service:
             if family == 'socrates' else self.crypto_store.control()['enabled'])
         if self.executor:
             self.executor.portfolio = self.portfolio
+        # 5.0: the Same-Day Breakout engine is the ONLY engine that trades. Socrates
+        # and the crypto engine stay importable (their objects still serve the Live
+        # switch, settings and read-only views) but no worker loop ever ticks them,
+        # so neither can submit an entry. See start().
+        self.breakout = None
+        self.deposits = None
+        if broker is not None:
+            from .breakout_engine import AlpacaBars, BreakoutEngine, DepositTracker
+            from .broker import BREAKOUT_SYMBOLS
+            bars = AlpacaBars(feeds) if callable(getattr(feeds, 'stock_bars', None)) else None
+            self.breakout = BreakoutEngine(broker, store, bars)
+            self.portfolio.register('breakout', self.breakout.bstore.active_trades, symbols=BREAKOUT_SYMBOLS)
+            if callable(getattr(feeds, 'get', None)):
+                self.deposits = DepositTracker(feeds)
         self.crypto_executor = None
         from .broker import AlpacaBroker
         if isinstance(broker, AlpacaBroker):
@@ -90,8 +104,7 @@ class Service:
         # Read-only asset facts for the Socrates readiness checklist (QQQ, PSQ);
         # refreshed by the account worker at most every ASSET_REFRESH_SECONDS.
         self._instrument_assets = {}
-        self.workers = WorkerHealth(['account', 'data'] + (['execution'] if self.executor else [])
-                                    + (['crypto_execution'] if self.crypto_executor else []))
+        self.workers = WorkerHealth(['account'] + (['breakout'] if self.breakout else []))
         self.archive = None
         self.native_capture = None
         self.range_watch = None
@@ -153,9 +166,12 @@ class Service:
     def start(self):
         if self.threads:
             raise RuntimeError('Workers already started')
-        loops = [('account', self.refresh_account, 15), ('data', self.refresh_analysis, 60)]
-        if self.executor: loops.append(('execution', self.refresh_execution, 5))
-        if self.crypto_executor: loops.append(('crypto_execution', self.refresh_crypto_execution, 10))
+        # 5.0: only the account reader and the Same-Day Breakout engine run. The
+        # Socrates analysis/VIX/input-archive loop and the Socrates and crypto
+        # execution loops are no longer scheduled, so they cannot submit entries
+        # or block anything (the input archive is full in production).
+        loops = [('account', self.refresh_account, 15)]
+        if self.breakout: loops.append(('breakout', self.refresh_breakout, 5))
         for name, function, delay in loops:
             thread=Thread(target=self._loop,args=(name,function,delay),name=f'pivot-{name}',daemon=True)
             self.threads.append(thread)
@@ -291,6 +307,11 @@ class Service:
     def _review_loop(self):
         while not self.stop_event.is_set():
             self.refresh_daily_review()
+            if self.deposits is not None:
+                try:
+                    self.deposits.refresh()  # Goal tracker only; hourly, never on the trading path.
+                except Exception:
+                    pass
             with self.lock:
                 ready = self.state.get('account_at') is not None
             self.stop_event.wait(300 if ready else 30)
@@ -525,6 +546,21 @@ class Service:
                 self.state['input_archive'] = {'status':'unavailable',
                     'detail':'Complete input history could not be saved. Check archive storage; decision summaries remain separate.'}
 
+    def refresh_breakout(self):
+        self.breakout.tick()
+
+    def breakout_snapshot(self, account=None):
+        """Read-only engine view from durable records and the engine's last broker reads."""
+        if self.breakout is None:
+            return {'engine': 'same-day-breakout', 'phase': 'unavailable',
+                    'message': 'Broker execution is not configured for this runtime.'}
+        try:
+            return self.breakout.snapshot(account=account, goal_source=self.deposits)
+        except Exception:
+            logger.exception('Breakout view could not be built')
+            return {'engine': 'same-day-breakout', 'phase': 'unavailable',
+                    'message': 'The engine view is unavailable; trading continues. Check the logs.'}
+
     def refresh_execution(self):
         with self.lock: state = deepcopy(self.state)
         self.executor.tick(state)
@@ -617,12 +653,14 @@ class Service:
         result.update(settings=self.store.settings(), rulebook=rulebook(), events=self.store.events(),
                       trade_results=self.store.trade_results(),
                       execution_policy={**POLICY, 'summary': [
+                          'Same-Day Breakout (5.0) is the only engine that trades: QQQ 5-minute breakouts above or below the normal intraday range buy TQQQ (up) or SQQQ (down) with all buying power minus $0.05, sell when the move fades, and sell everything at 15:55 ET. Nothing is held overnight. Socrates and crypto no longer place orders.',
                           'Live money is the master entry switch for enabled strategies. Viewing another strategy does not stop entries or position management.',
                           'Each strategy uses its own saved purchase target. Turning a strategy off stops its new entries; existing positions continue their exits.',
                           'Each strategy has its own limit of two new entry attempts per New York session; rejected and uncertain submissions count, exits do not.',
                           'A rejected, replaced or unreconciled QQQ order pauses Socrates only (the same durable change as turning it off). Global Live and the crypto strategy are unchanged; enable Socrates again after reviewing Alpaca.',
                           *['Socrates: ' + line for line in POLICY['summary']]]}, version='video-execution-v5', runtime='Video strategies · owner-controlled execution', legacy_loaded=False)
         result['socrates_readiness'] = self.socrates_readiness(result)
+        result['breakout'] = self.breakout_snapshot(result.get('account') if isinstance(result.get('account'), dict) else None)
         result.update(self.live_trade(result))
         return result
 

@@ -140,6 +140,11 @@ def create_app(service, background=True, hosting=None, deployment_lock=None, dep
         service.executor.revision = hosting.revision
         if deployment_lock is not None:
             service.executor.entry_gate = EntryGate(deployment_lock)
+    breakout = getattr(service, 'breakout', None)
+    if breakout is not None:
+        breakout.revision = hosting.revision
+        if deployment_lock is not None:
+            breakout.entry_gate = EntryGate(deployment_lock)
     crypto_executor = getattr(service, 'crypto_executor', None)
     if crypto_executor is not None:
         crypto_executor.revision = hosting.revision
@@ -251,6 +256,14 @@ def create_app(service, background=True, hosting=None, deployment_lock=None, dep
     @app.get('/api/deployment-readiness')
     def readiness():
         return deployment_readiness(service.executor, service.store, hosting.revision)
+
+    @app.get('/api/breakout')
+    def breakout_view():
+        # Read-only: durable engine records and the engine's last broker reads; no broker call.
+        view = getattr(service, 'breakout_snapshot', None)
+        if view is None:
+            return JSONResponse({'detail': 'The breakout engine is not available in this runtime'}, status_code=503)
+        return {**view(), 'server_at': datetime.now(timezone.utc).isoformat()}
 
     @app.get('/api/snapshot')
     def snapshot():

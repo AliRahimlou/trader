@@ -125,7 +125,7 @@ class BreakoutStore:
             db.execute('UPDATE breakout_trades SET body=?,finished=? WHERE id=?',
                        (json.dumps(trade, sort_keys=True), int(finished), trade['id']))
 
-    def claim_operation(self, trade_id, name):
+    def claim_operation(self, trade_id, name, at=None):
         """Durably move one operation prepared -> attempted BEFORE its single POST."""
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -137,16 +137,16 @@ class BreakoutStore:
             if not op or op.get('state') != 'prepared':
                 return False
             op['state'] = 'attempted'
-            op['attempted_at'] = _now()
+            op['attempted_at'] = at or _now()
             db.execute('UPDATE breakout_trades SET body=? WHERE id=?', (json.dumps(trade, sort_keys=True), trade_id))
             return op['attempted_at']
 
     # Incidents: durable, de-duplicated by key; any incident today blocks new entries today.
-    def open_incident(self, key, day, kind, body):
+    def open_incident(self, key, day, kind, body, at=None):
         try:
             with self.connect() as db:
                 db.execute('INSERT INTO breakout_incidents(key,day,at,kind,body) VALUES(?,?,?,?,?)',
-                           (key, day, _now(), kind, json.dumps(body, sort_keys=True, default=str)))
+                           (key, day, at or _now(), kind, json.dumps(body, sort_keys=True, default=str)))
             return True
         except sqlite3.IntegrityError:
             return False

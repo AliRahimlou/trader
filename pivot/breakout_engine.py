@@ -185,7 +185,7 @@ class BreakoutEngine:
         day = self._day(now)
         key = f'{day}:{kind}:{key or ""}'
         body = {'kind': kind, 'day': day, **detail}
-        if self.bstore.open_incident(key, day, kind, body):
+        if self.bstore.open_incident(key, day, kind, body, at=now.isoformat()):
             journal('incident', kind=kind, **detail)
             try:
                 self.store.event('breakout_incident', body)
@@ -388,7 +388,7 @@ class BreakoutEngine:
     def _submit(self, trade, name):
         """Durable claim, then exactly one POST. Returns order evidence, or None when uncertain."""
         op = trade['ops'][name]
-        attempted = self.bstore.claim_operation(trade['id'], name)
+        attempted = self.bstore.claim_operation(trade['id'], name, self.now().isoformat())
         if not attempted:
             raise Waiting('Order state changed; reconciling before any further submission')
         op.update(state='attempted', attempted_at=attempted)
@@ -548,6 +548,10 @@ class BreakoutEngine:
                 else:
                     self._incident(now, 'order_state_unknown', key=trade['id'] + '-unfilled', trade_id=trade['id'], status=status)
                 self._cancel(trade, 'entry', order)
+                after = self._lookup(trade, 'entry', force=True)
+                if after is not None and after.get('status') in TERMINAL:
+                    self._manage_entry(trade, reads, now)
+                    return
             self.message = f'Entry order {status}; waiting for the broker.'
 
     def _to_holding(self, trade, order, now):
@@ -674,13 +678,8 @@ class BreakoutEngine:
                 return
             status = order.get('status')
             if status == 'rejected':
-                self._incident(now, 'exit_rejected', key=f'{trade["id"]}-{exit_name}', trade_id=trade['id'], reason=order.get('reason'))
-                trade.update(stage='holding', exit_op=None, exit_retry_after=(now + timedelta(seconds=EXIT_RETRY_SECONDS)).isoformat(),
-                             exit_request=trade.get('exit_request') or {'reason': trade.get('exit_reason')})
-                trade.pop('exit_started_at', None)
-                trade.pop('exit_reason', None)
-                self.bstore.save_trade(trade)
-                return  # Holding re-places the protective stop, then retries the sale.
+                self._exit_rejected(trade, exit_name, order, now)
+                return
             if status not in TERMINAL:
                 if elapsed(trade['ops'][exit_name]['attempted_at'], now) > CONFIRM_SECONDS:
                     self._incident(now, 'exit_unconfirmed', key=f'{trade["id"]}-{exit_name}', trade_id=trade['id'], status=status)
@@ -716,11 +715,22 @@ class BreakoutEngine:
         trade.update(exit_count=n, exit_op=name)
         self._prepare(trade, name, {'symbol': symbol, 'side': 'sell', 'type': 'market', 'qty': qty_text(qty)})
         order = self._submit(trade, name)
-        if order and order.get('status') == 'filled':
+        if order and order.get('status') == 'rejected':
+            self._exit_rejected(trade, name, order, now)
+        elif order and order.get('status') == 'filled':
             reads = self._refresh_positions(reads)
             if self._position(reads, symbol) is None:
                 trade['exit_op'] = None
                 self._finish(trade, trade.get('exit_reason') or 'exit', now)
+
+    def _exit_rejected(self, trade, name, order, now):
+        """A refused sell: record it, go back to holding so the stop is re-placed, retry shortly."""
+        self._incident(now, 'exit_rejected', key=f'{trade["id"]}-{name}', trade_id=trade['id'], reason=order.get('reason'))
+        trade.update(stage='holding', exit_op=None, exit_retry_after=(now + timedelta(seconds=EXIT_RETRY_SECONDS)).isoformat(),
+                     exit_request=trade.get('exit_request') or {'reason': trade.get('exit_reason')})
+        trade.pop('exit_started_at', None)
+        trade.pop('exit_reason', None)
+        self.bstore.save_trade(trade)
 
     def _finish(self, trade, reason, now):
         entry_price = decimal(trade.get('entry_price') or '0')

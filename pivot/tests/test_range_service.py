@@ -60,7 +60,8 @@ def test_optional_observer_startup_failure_cannot_abort_core_workers(tmp_path, m
     def broken(_): raise RuntimeError('SECRET startup failure')
     app.range_watch = SimpleNamespace(start=broken, thread=None)
     app.start()
-    assert len(app.threads) == 3 and all(thread.started for thread in app.threads)
+    # Without a broker: the account reader and the health monitor (5.0 schedules no data loop).
+    assert len(app.threads) == 2 and all(thread.started for thread in app.threads)
     result = app.snapshot()
     assert 'could not be started' in result['strategy_families']['range_reversal']['detail']
     assert 'SECRET' not in str(result)

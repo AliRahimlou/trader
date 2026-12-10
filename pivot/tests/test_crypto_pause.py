@@ -200,13 +200,17 @@ def test_paused_service_starts_no_crypto_observer_and_reports_ready_workers(tmp_
     app = Service(feeds, Store(tmp_path / 'state.db'), broker=AlpacaBroker(feeds))
     assert app.crypto_observers_paused is True
     assert app.range_watch is None and app.extra_range_watches == {} and app.range_watch_error is None
-    assert app.crypto_executor is not None, 'management-only crypto worker remains available'
+    assert app.crypto_executor is not None, 'crypto objects stay importable for read-only views'
     app.start()
     names = {thread.name for thread in app.threads}
-    assert {'pivot-account', 'pivot-data', 'pivot-execution', 'pivot-crypto_execution'} <= names
+    # 5.0: only the account reader and the Same-Day Breakout engine are scheduled.
+    # The Socrates analysis/execution and crypto execution loops never run, so
+    # neither engine can submit an entry.
+    assert {'pivot-account', 'pivot-breakout'} <= names
+    assert not names & {'pivot-data', 'pivot-execution', 'pivot-crypto_execution'}
     assert not any(name.startswith('pivot-range') for name in names) and started == []
     registered = {row['name'] for row in app.worker_health()['workers']}
-    assert registered == {'account', 'data', 'execution', 'crypto_execution'}
+    assert registered == {'account', 'breakout'}
     for name in registered:
         app.workers.begin(name)
         app.workers.finish(name)

@@ -14,9 +14,11 @@ PROXY_KIND = 'inverse_etf'
 # Every position or order in one of these symbols may belong to Socrates; any
 # other stock symbol is foreign exposure. Deployment flatness covers both.
 PROXY_SYMBOLS = frozenset({SIGNAL_SYMBOL, PROXY_SYMBOL})
-# Same-Day Breakout (5.0): the only instruments the app trades. QQQ is read for
-# the signal; TQQQ (3x) is bought for a long breakout and SQQQ (3x inverse) is
-# bought for a short breakout. SQQQ is never sold short.
+# Same-Day Breakout (5.0): the only instruments the app trades (allowlist enforced
+# on every breakout order payload). QQQ bars are read for the signal; TQQQ (3x)
+# is bought for an upside breakout and SQQQ (3x inverse) for a downside breakout.
+# SQQQ is only ever bought and sold back; nothing is sold short. Market orders
+# need no quote, so quote() keeps its Socrates-only symbol list.
 BREAKOUT_SYMBOLS = frozenset({'TQQQ', 'SQQQ'})
 
 
@@ -63,8 +65,8 @@ class AlpacaBroker:
     def asset(self, symbol): return self.feeds.get('alpaca', '/v2/assets/' + symbol)
     def quote(self, symbol):
         """Latest NBBO for one owned execution symbol; QQQ keeps the shared feed path."""
-        if symbol not in PROXY_SYMBOLS | BREAKOUT_SYMBOLS:
-            raise ValueError('Only QQQ, PSQ, TQQQ and SQQQ quotes are supported')
+        if symbol not in PROXY_SYMBOLS:
+            raise ValueError('Only the configured QQQ signal and PSQ proxy instruments are supported')
         if symbol == SIGNAL_SYMBOL:
             return self.feeds.quote()
         return self._latest_stock_quote(symbol)
