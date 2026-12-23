@@ -89,6 +89,17 @@ test('shipped page switches the whole strategy workspace while shared controls a
     assert.match(h.element('strategy-controls-title').textContent,view==='all'?/All strateg(?:y|ies)/i:view==='socrates'?/Socrates/:/4H Range Reversal/);
   }
 });
+test('the default view shows only the strategy that trades, with every shared alert and account card',async()=>{
+  const h=pageDom(await readFile(new URL('./index.html',import.meta.url),'utf8'));
+  h.element('global-crypto-alert').hidden=false;h.element('operation-incident').hidden=false;
+  bindStrategyView(h.document,{storage:()=>null});
+  for(const id of ['breakout-card','scorecard','balance','live-status','status-title','holdings','journal','global-crypto-alert','operation-incident','installed-version'])
+    assert.equal(h.visible(id),true,id);
+  for(const id of ['socrates-toggle','range-toggle','amount','strategy-cards','readiness-content','daily-review-summary','range-content','trade-results','strategy-run-summary'])
+    assert.equal(h.visible(id),false,id);
+  h.select('all');
+  for(const id of ['socrates-toggle','range-toggle','daily-review-summary','strategy-run-summary'])assert.equal(h.visible(id),true,id);
+});
 test('shared crypto warning includes outstanding incidents once and clears only when no incidents remain',()=>{
   const message='Protection order requires reconciliation.',second='Exit cancellation is unconfirmed.';
   assert.equal(globalCryptoAlert({crypto_execution:{incidents:[{message},{message},{message:second}]}}),
@@ -119,17 +130,17 @@ test('Range evidence genuinely in the future relative to server time remains rej
 test('unavailable storage still permits local switching without affecting live controls',()=>{
   const h=dom();
   bindStrategyView(h.document,{storage:()=>{throw Error('Blocked storage');}});
-  assert.equal(h.element('strategy-view').value,'socrates');
+  assert.equal(h.element('strategy-view').value,'breakout');
   h.element('strategy-view').value='range_reversal';h.element('strategy-view').listeners.change();
   assert.equal(h.element('socrates-family').hidden,true);
   assert.equal(h.element('range-family').hidden,false);
 });
-test('unrecognized saved or selected strategy falls back to Socrates',()=>{
+test('unrecognized saved or selected strategy falls back to the strategy that trades',()=>{
   const h=dom();
   bindStrategyView(h.document,{storage:()=>({getItem:()=>'<script>',setItem(){}})});
-  assert.equal(h.element('strategy-view').value,'socrates');
+  assert.equal(h.element('strategy-view').value,'breakout');
   h.element('strategy-view').value='trade-everything';h.element('strategy-view').listeners.change();
-  assert.equal(h.element('strategy-view').value,'socrates');
+  assert.equal(h.element('strategy-view').value,'breakout');
 });
 test('valid remembered All view shows both analyses without changing trading permission',()=>{
   const h=dom();

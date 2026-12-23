@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {breakoutView,breakoutMarkup,goalView,blockerText} from './breakout.mjs';
+import {breakoutView,breakoutMarkup,breakoutStatus,goalView,blockerText} from './breakout.mjs';
 
 // A /api/breakout payload as pivot/breakout_engine.py sends it.
 const payload=(extra={})=>({engine:'same-day-breakout',phase:'holding',live:true,message:'Holding TQQQ.',
-  config:{schedule:'reference',shorts:true},decision_times_et:['10:30','11:30','12:30','13:30','14:30','15:30'],
+  config:{schedule:'reference',shorts_enabled:true},decision_times_et:['10:30','11:30','12:30','13:30','14:30','15:30'],
   next_decision_at:'2026-04-15T12:30:00-04:00',
   levels:{open:400,prev_close:399,latest:{close:402.5,ub:401.6,lb:397.4,vwap:401.1,sigma:0.004},bars:24},
-  last_decision:{id:'d1',decided_at:'2026-04-15T11:30:04-04:00',action:'enter_long',reason:null,outcome:'submitted'},
+  last_decision:{id:'d1',decided_at:'2026-04-15T11:30:04-04:00',action:'enter_long',reason:null,outcome:{result:'submitted',trade_id:'t1',notional:'100.00',symbol:'TQQQ',at:'2026-04-15T11:30:05-04:00'}},
   position:{symbol:'TQQQ',qty:'19.999',market_value:'1010.00',unrealized_pl:'10.05'},
   trade:{side:'long',entry_price:'50.00'},
   trades_today:[{symbol:'TQQQ',side:'long',stage:'done',realized_pl:'-3.20',reason:'signal_exit'}],
@@ -34,7 +34,35 @@ test('the card shows schedule, levels, position, safety stop and today',()=>{
   const html=breakoutMarkup(payload());
   for(const words of ['Same-Day Breakout','TQQQ long / SQQQ short','safety stop $46.00','Upper band','Lower band','VWAP','1 trade','flat by 3:55 PM ET'])
     assert.ok(html.includes(words),words);
-  assert.ok(!breakoutMarkup(payload({config:{shorts:false}})).includes('SQQQ short'));
+  assert.ok(!breakoutMarkup(payload({config:{shorts_enabled:false}})).includes('SQQQ short'));
+});
+
+test('decision outcomes and the next lines are worded, never printed as objects',()=>{
+  const html=breakoutMarkup(payload());
+  assert.match(html,/buy TQQQ \(QQQ is breaking up\) · order sent/);assert.doesNotMatch(html,/\[object|enter_long|signal_exit/);
+  const decision=outcome=>breakoutView(payload({last_decision:{decided_at:'2026-04-15T11:30:04-04:00',action:'enter_short',outcome}})).decision.outcome;
+  assert.equal(decision({result:'blocked',blockers:['live_off','daily_loss_stop']}),'not bought: Live money is Off; Down 8% today: no more entries');
+  assert.equal(decision({result:'signal_exit'}),'back inside the range');assert.equal(decision(null),'');
+  const flat=payload({position:null,next_levels:{at:'2026-04-15T12:30:00-04:00',ub:675.73,lb:661.72}});
+  assert.match(breakoutMarkup(flat),/At 12:30 PM ET: above 675\.73 buys TQQQ, below 661\.72 buys SQQQ, in between stays out/);
+  assert.doesNotMatch(breakoutMarkup({...flat,position:payload().position}),/in between stays out/);
+});
+
+test('the status line speaks for the engine and never hides a silent or failing one',()=>{
+  const now=Date.parse('2026-04-15T16:00:00Z'),b=payload({last_tick_at:'2026-04-15T15:59:58Z'});
+  assert.deepEqual(breakoutStatus(b,{now,liveOn:true}),{ok:true,title:'Live money on · Same-Day Breakout',text:'It buys and sells by itself at the check times above.',at:b.last_tick_at});
+  assert.equal(breakoutStatus(b,{now,liveOn:false}).ok,false);
+  assert.match(breakoutStatus({...b,entries_blocked_by:['incident_today']},{now,liveOn:true}).text,/^New entries blocked: An incident today/);
+  assert.match(breakoutStatus(b,{now:now+121000,liveOn:true}).title,/not checking in/);
+  assert.match(breakoutStatus({...b,last_tick_at:null},{now,liveOn:true}).title,/not checking in/);
+  assert.equal(breakoutStatus({...b,last_error:'alpaca: HTTP 500'},{now,liveOn:true}).text,'alpaca: HTTP 500');
+  assert.equal(breakoutStatus(null),null);
+});
+
+test('a decision from an earlier day carries its date',()=>{
+  const old={day:'2026-04-14',decided_at:'2026-04-14T15:30:04-04:00',action:'none'};
+  assert.equal(breakoutView(payload({day:'2026-04-15',last_decision:old})).decision.at,'Tue, Apr 14, 3:30 PM ET');
+  assert.equal(breakoutView(payload({day:'2026-04-14',last_decision:old})).decision.at,'3:30 PM ET');
 });
 
 test('blockers and incidents are spelled out and escaped',()=>{

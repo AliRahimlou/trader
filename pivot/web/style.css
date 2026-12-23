@@ -87,6 +87,7 @@ main>*,.grid>*,.workspace-main>*{min-width:0}
 .section-heading>span{color:var(--muted);font-size:12px}
 .pill{font-size:12px;padding:3px 10px;border:1px solid var(--border);background:var(--surface-soft);color:var(--text-2);border-radius:20px;white-space:nowrap}
 .pill.green{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok)}
+.pill.red{background:var(--fail-bg);border-color:var(--fail-border,var(--border));color:var(--fail)}
 .pill.amber{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-border)}
 .pill.paused{color:var(--muted);background:var(--surface-soft);border-color:var(--border-strong);font-weight:600}
 .primary{display:block;width:100%;border:0;border-radius:10px;background:var(--accent);color:var(--on-accent);font-size:14px;font-weight:600;padding:12px 16px;margin-top:18px}
@@ -315,6 +316,7 @@ input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px}
 .crypto-area{margin:8px 0 16px}
 .crypto-area-head{margin:18px 0 10px}
 #strategy-workspace[data-view="socrates"]~.crypto-area{display:none}
+#strategy-workspace[data-view="breakout"]~.crypto-area{display:none}
 .crypto-area.is-paused .crypto-section:not(.has-exposure){opacity:.6;filter:grayscale(.9)}
 .paused-banner{background:var(--surface-soft);border-color:var(--border-strong);color:var(--text-2)}
 .range-observer.is-paused .observation{color:var(--muted)}
@@ -473,3 +475,13 @@ footer{padding:16px 0 30px;color:var(--muted);font-size:12px;display:flex;justif
 .goal-bar>span{display:block;height:100%;background:var(--accent)}
 .breakout-levels{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:12px}
 .breakout-levels>div{display:flex;flex-direction:column;gap:2px}
+/* Daily scorecard (display only) */
+.scorecard-verdict{margin:10px 0 0;font-weight:600}
+.scorecard-verdict[data-tone="green"]{color:var(--ok)}
+.scorecard-verdict[data-tone="amber"]{color:var(--warn)}
+.scorecard-verdict[data-tone="red"]{color:var(--fail)}
+.scorecard-numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:14px 0}
+.scorecard-numbers>div{display:flex;flex-direction:column;gap:2px}
+.scorecard-numbers strong{font-size:20px}
+.scorecard-days article{padding:10px 0;border-top:1px solid var(--border)}
+.scorecard-days p{margin:4px 0 0}

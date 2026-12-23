@@ -58,9 +58,9 @@ export function tone(live) {
 export function liveTradeView(live,{now=Date.now(),elapsed=0}={}) {
   live=obj(live);if(!live)return null;
   const entry=obj(live.entry)||{},current=obj(live.current),pnl=obj(live.pnl),stop=obj(live.stop),target=obj(live.target);
-  const symbol=text(live.symbol)||'QQQ',long=live.direction!=='short';
+  const symbol=text(live.symbol)||'QQQ',long=live.direction!=='short',breakout=live.engine==='breakout';
   const age=num(current?.age_seconds)===null?null:num(current.age_seconds)+Math.max(0,elapsed);
-  const stale=!current||current.source!=='quote'||age===null||age>LIVE_STALE_SECONDS;
+  const stale=!current||(current.source!=='quote'&&!breakout)||age===null||age>LIVE_STALE_SECONDS;
   const exit=obj(live.session_exit),left=exit&&num(exit.seconds_left)!==null?Math.max(0,num(exit.seconds_left)-Math.max(0,elapsed)):null;
   const stopLevel=num(stop?.price),targetLevel=num(target?.price),entryPrice=num(entry.price);
   let entryAt=null;
@@ -74,7 +74,7 @@ export function liveTradeView(live,{now=Date.now(),elapsed=0}={}) {
     cost:entry.cost?price(entry.cost):'—',
     now:current?price(current.price):'—',
     nowLabel:current?.source==='quote'?(long?'Now (bid)':'Now (ask)'):'Now (last trade)',
-    updated:!current?'Waiting for a live price':current.source==='quote'?(age<=2?'Price just now':`Price ${duration(age)} ago`):'Price from the Alpaca position',
+    updated:!current?'Waiting for a live price':current.source==='quote'||(breakout&&age!==null)?(age<=2?'Price just now':`Price ${duration(age)} ago`):'Price from the Alpaca position',
     stale,
     pnl:pnl?signedMoney(pnl.dollars):'—',
     pnlDetail:pnl?[signedPercent(pnl.percent),signedR(pnl.r)].filter(Boolean).join(' · '):'Shown once the purchase has filled',
@@ -88,7 +88,8 @@ export function liveTradeView(live,{now=Date.now(),elapsed=0}={}) {
       order:text(order?.text)||'status not confirmed yet',working:order?.working===true}:null,
     close:exit?{at:timeET(exit.at),left:left===null?'':left<=0?'now':`in ${duration(left)}`}:null,
     signal:obj(live.signal),message:text(live.message),exitReason:text(obj(live.exit)?.reason),
-    track:Array.isArray(live.track)?live.track:[],
+    track:Array.isArray(live.track)?live.track:[],breakout,
+    rule:breakout&&obj(live.rule)?{at:live.rule.at?timeET(live.rule.at):'',line:num(live.rule.line)===null?'':price(live.rule.line),up:live.rule.side!=='short'}:null,
   };
   view.headline=view.stage==='entering'?'Buying: waiting for the order to fill':view.stage==='exiting'?`Selling: ${view.exitReason||'closing the position'}`:
     view.stage==='attention'?`Needs your attention: ${view.exitReason||'check Alpaca'}`:view.label;
@@ -124,12 +125,14 @@ function ladder(view) {
 export function liveTradeMarkup(live,options={}) {
   const view=liveTradeView(live,options);if(!view)return '';
   const plan=[];
+  if(view.rule)plan.push(`<li class="plan-target"><div><b>${view.rule.at?`Next check · ${esc(view.rule.at)}`:'No more checks today'}</b><span>${view.rule.at&&view.rule.line?`Sells if QQQ is ${view.rule.up?'at or below':'at or above'} ${esc(view.rule.line)}`:''}</span></div>
+    <small>There is no fixed profit target: the app keeps the trade while QQQ stays ${view.rule.up?'above its upper':'below its lower'} line, and sells at the first hourly check after it does not.</small></li>`);
   if(view.target)plan.push(`<li class="plan-target"><div><b>Target ${esc(view.target.price)}${view.target.source?` · ${esc(view.target.source)}`:''}</b><span>${esc(view.target.result)} (${esc(view.target.percent)}) if reached${view.target.away?` · ${esc(view.target.away)}`:''}</span></div>
     <small>The app sells at market as soon as the ${esc(view.symbol)} bid reaches the target. It checks every 5 seconds.</small></li>`);
   if(view.stop)plan.push(`<li class="plan-stop"><div><b>Stop ${esc(view.stop.price)}</b><span>${esc(view.stop.result)} (${esc(view.stop.percent)}) if hit${view.stop.away?` · ${esc(view.stop.away)}`:''}</span></div>
     <small>A stop order at Alpaca sells automatically if the price falls to the stop. Status: <span class="${view.stop.working?'ok':'wait'}">${esc(view.stop.order)}</span>.</small></li>`);
   plan.push(`<li class="plan-close"><div><b>Market close${view.close?` · ${esc(view.close.at)}`:''}</b><span>${view.close?esc(view.close.left):'Next session'}</span></div>
-    <small>If neither is hit, the app sells at market 5 minutes before the close. Socrates never holds overnight.</small></li>`);
+    <small>If neither ${view.breakout?'happens':'is hit'}, the app sells at market 5 minutes before the close. ${view.breakout?'It':'Socrates'} never holds overnight.</small></li>`);
   const signal=view.proxy&&view.signal?`<p class="help live-proxy">This is a QQQ <b>short</b> setup. The account cannot short, so the app bought PSQ, which rises when QQQ falls. QQQ now ${esc(price(view.signal.current))} · QQQ entry ${esc(price(view.signal.entry))} · QQQ stop ${esc(price(view.signal.stop))} · QQQ target ${esc(price(view.signal.target))}.</p>`:'';
   return `<article class="card live-trade" data-tone="${view.tone}" data-stage="${esc(view.stage)}" aria-labelledby="live-trade-title">
   <div class="live-head"><h2 id="live-trade-title"><span class="live-dot${view.stale?' stale':''}" aria-hidden="true"></span>Live trade · ${esc(view.symbol)}</h2><span class="pill">${esc(view.stageText)}</span><span class="live-updated${view.stale?' stale':''}">${esc(view.updated)}</span></div>
@@ -142,7 +145,7 @@ export function liveTradeMarkup(live,options={}) {
   </div>
   <p class="live-bought">${esc(view.bought)}</p>
   ${ladder(view)}
-  <div class="live-chart">${sparkline(view)}</div>
+  ${view.breakout&&!view.track.length?'':`<div class="live-chart">${sparkline(view)}</div>`}
   <h3 class="live-plan-title">How it will sell</h3>
   <ul class="live-plan">${plan.join('')}</ul>
   ${signal}

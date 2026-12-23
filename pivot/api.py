@@ -265,6 +265,16 @@ def create_app(service, background=True, hosting=None, deployment_lock=None, dep
             return JSONResponse({'detail': 'The breakout engine is not available in this runtime'}, status_code=503)
         return {**view(), 'server_at': datetime.now(timezone.utc).isoformat()}
 
+    @app.get('/api/scorecard')
+    def scorecard(days: int = 30):
+        # Read-only: saved comparisons of live trades with the rules; no market or broker call.
+        view = getattr(service, 'scorecard_view', None)
+        if view is None:
+            return JSONResponse({'detail': 'The scorecard is not available in this runtime'}, status_code=503)
+        if not 1 <= days <= 250:
+            raise HTTPException(422, detail='Choose between 1 and 250 days')
+        return {**view(days), 'server_at': datetime.now(timezone.utc).isoformat()}
+
     @app.get('/api/snapshot')
     def snapshot():
         return decorate_snapshot(service.snapshot())

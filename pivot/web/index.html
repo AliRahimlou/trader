@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#f6f7f3" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#111814" media="(prefers-color-scheme: dark)">
-<meta name="color-scheme" content="light dark"><title>Pivot · Socrates</title><link rel="stylesheet" href="./style.css"></head>
+<meta name="color-scheme" content="light dark"><title>Pivot · Same-Day Breakout</title><link rel="stylesheet" href="./style.css"></head>
 <body><div class="shell">
 <header class="topbar">
   <div class="brand-and-strategy">
     <a class="brand" href="./" aria-label="Pivot home"><span class="brand-icon" aria-hidden="true">↗</span> pivot</a>
-    <label class="strategy-select-label" for="strategy-view">View<select id="strategy-view" aria-describedby="strategy-view-note"><option value="socrates">Socrates</option><option value="range_reversal">Crypto (paused)</option><option value="all">Everything</option></select></label>
+    <label class="strategy-select-label" for="strategy-view">View<select id="strategy-view" aria-describedby="strategy-view-note"><option value="breakout">Same-Day Breakout</option><option value="socrates">Socrates (not trading)</option><option value="range_reversal">Crypto (paused)</option><option value="all">Everything</option></select></label>
   </div>
   <button id="live-status" class="live" type="button" aria-haspopup="dialog" disabled>Live money <strong>Checking…</strong><span class="switch" aria-hidden="true"></span></button>
 </header>
@@ -31,11 +31,13 @@
 </form></dialog>
 
 <main>
-<p id="strategy-view-note" class="strategy-view-note" role="status">Showing Socrates. Changing this view does not change trading.</p>
+<p id="strategy-view-note" class="strategy-view-note" role="status">Showing Same-Day Breakout, the only strategy that trades. Changing this view does not change trading.</p>
 
 <div id="live-trade" class="live-trade-slot" hidden></div>
 
 <section id="breakout-card" class="card breakout-card" aria-labelledby="breakout-title"><p class="muted">Waiting for the Same-Day Breakout engine…</p></section>
+
+<section id="scorecard" class="card scorecard" aria-labelledby="scorecard-title"><p class="muted">Loading the scorecard…</p></section>
 
 <section id="socrates-readiness" class="card hero" aria-labelledby="readiness-title">
   <div class="hero-title-row"><h1 id="readiness-title">Socrates</h1><span class="hero-sub">Nasdaq levels · QQQ longs · 10 AM–12 PM ET</span></div>

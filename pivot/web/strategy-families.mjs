@@ -1,18 +1,20 @@
 import {escape as esc, money} from './model.mjs';
 
 export const STRATEGY_VIEW_KEY='pivot.strategy-view.v1';
-const VIEWS=new Set(['socrates','range_reversal','all']);
+const VIEWS=new Set(['breakout','socrates','range_reversal','all']);
 export const CRYPTO_MARKETS=['BTC/USD','ETH/USD','SOL/USD','LINK/USD','XRP/USD'];
-export const normalizeStrategyView=value=>VIEWS.has(value)?value:'socrates';
+export const normalizeStrategyView=value=>VIEWS.has(value)?value:'breakout';
 export const STRATEGY_VIEW_SECTIONS={
   socrates:['socrates-readiness','socrates-control','socrates-family','session-review','socrates-sidebar','socrates-purchase','socrates-data','socrates-rules','socrates-results'],
   range_reversal:['range-control','range-family','crypto-management','crypto-watchlist','crypto-review'],
 };
 
+export const LEGACY_SHARED_SECTIONS=['strategy-controls','strategy-workspace','daily-review'];
+
 // This preference changes the complete strategy workspace. It has no API, broker, or
 // settings dependency, and is safe when browser storage is unavailable.
 export function bindStrategyView(document,{storage=()=>globalThis.localStorage,onChange=()=>{}}={}) {
-  let selected='socrates';
+  let selected='breakout';
   try { selected=normalizeStrategyView(storage()?.getItem(STRATEGY_VIEW_KEY)); } catch {}
   const selector=document.getElementById('strategy-view');
   function display() {
@@ -20,14 +22,18 @@ export function bindStrategyView(document,{storage=()=>globalThis.localStorage,o
     for(const [family,ids] of Object.entries(STRATEGY_VIEW_SECTIONS)) {
       for(const id of ids)document.getElementById(id).hidden=selected!=='all' && selected!==family;
     }
+    // Only the breakout engine trades; its own cards sit above these older-strategy tools.
+    for(const id of LEGACY_SHARED_SECTIONS)document.getElementById(id).hidden=selected==='breakout';
     document.getElementById('strategy-workspace').dataset.view=selected;
     document.getElementById('family-control-grid').dataset.view=selected;
-    document.getElementById('strategy-controls-title').textContent=selected==='all'?'All strategy controls':selected==='socrates'?'Socrates controls':'Crypto controls · 4H Range Reversal';
+    document.getElementById('strategy-controls-title').textContent=selected==='all'?'All strategy controls':selected==='socrates'||selected==='breakout'?'Socrates controls':'Crypto controls · 4H Range Reversal';
     document.getElementById('strategy-view-note').textContent=selected==='all'
-      ? 'Showing Socrates and crypto. Changing this view does not change trading.'
+      ? 'Showing Same-Day Breakout, Socrates and crypto. Changing this view does not change trading.'
       : selected==='range_reversal'
       ? 'Showing crypto (4H Range Reversal). Changing this view does not change trading.'
-      : 'Showing Socrates. Changing this view does not change trading.';
+      : selected==='breakout'
+      ? 'Showing Same-Day Breakout, the only strategy that trades. Changing this view does not change trading.'
+      : 'Showing Socrates, which is kept for reference and does not trade. Changing this view does not change trading.';
   }
   selector.addEventListener('change',()=>{
     selected=normalizeStrategyView(selector.value);
