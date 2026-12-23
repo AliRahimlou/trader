@@ -137,7 +137,7 @@ import {bindStrategyView,portfolioView} from './strategy-families.mjs';
 import * as chart from './chart.mjs';
 import * as readinessModule from './readiness.mjs';
 const source=(await readFile(new URL('./app.js',import.meta.url),'utf8')).replace(/^import .*?;\n/gm,'').replace('refresh();setInterval(refresh,10000);','');
-function appHarness({container=358,canvas=true}={}){
+function appHarness({container=358,canvas=true,view='socrates'}={}){
   const elements=new Map(),calls=[],contexts=new Map(),windowListeners={};
   const element=id=>{
     if(!elements.has(id)){
@@ -149,13 +149,14 @@ function appHarness({container=358,canvas=true}={}){
     return elements.get(id);
   };
   let frame=null;
-  const context=vm.createContext({URL,Date,esc,createDisplayClock,portfolioView,...chart,...readinessModule,bindStrategyView:(document,options)=>bindStrategyView(document,{...options,storage:()=>null}),
+  const context=vm.createContext({URL,Date,esc,createDisplayClock,portfolioView,...chart,...readinessModule,bindStrategyView:(document,options)=>bindStrategyView(document,{...options,storage:()=>({getItem:()=>view,setItem(){}})}),
     location:{hostname:'example.test',port:''},AbortSignal:{timeout:()=>({})},setInterval(){},
     requestAnimationFrame:fn=>{frame=fn;return 1;},cancelAnimationFrame(){},getComputedStyle:()=>({getPropertyValue:name=>name==='--chart-up'?' #112233 ':''}),
     window:{devicePixelRatio:2,addEventListener(type,fn){windowListeners[type]=fn;}},
     document:{baseURI:'https://example.test/pivot/',getElementById:element,querySelector:()=>({dataset:{}})},
     fetch:(url,options)=>new Promise((resolve,reject)=>calls.push({url:String(url),options,resolve,reject}))});
   vm.runInContext(source+`\nrender=()=>{};renderStrategyFamilies=()=>{};renderStrategyControls=()=>{};globalThis.app={refresh,state:()=>({chartData,chartTimeframe})};`,context);
+  if(view)calls.splice(0,calls.length,...calls.filter(call=>!call.url.endsWith('/scorecard')));
   return {app:context.app,calls,element,contexts,windowListeners,frame:()=>{const fn=frame;frame=null;fn?.();},fire:(id,type='click')=>element(id).listeners[type]?.({preventDefault(){}})};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
@@ -190,6 +191,14 @@ test('an unavailable chart shows the service reason and a connection loss clears
   h.app.refresh();h.calls[2].reject(Error('offline'));await flush();h.frame();
   assert.equal(h.app.state().chartData,null);assert.match(h.element('chart-status').textContent,/not available yet/);
   assert.match(h.element('readiness-content').innerHTML,/Checking[^]*App connection unavailable/,'a lost connection never leaves an old Ready on screen');assert.equal(h.element('socrates-readiness').dataset.status,'checking');
+});
+test('the default view never asks for the Socrates chart, which only Socrates analysis can fill',async()=>{
+  const h=appHarness({view:null});
+  h.app.refresh();
+  const urls=()=>h.calls.map(call=>call.url);
+  h.calls.find(call=>call.url.endsWith('/snapshot')).resolve({ok:true,json:async()=>({server_at:hour(5)})});await flush();
+  assert.ok(!urls().some(url=>url.endsWith('/chart')));
+  assert.ok(urls().some(url=>url.endsWith('/scorecard')));
 });
 test('without canvas support the wiring stays silent and sends no chart request',async()=>{
   const h=appHarness({canvas:false});

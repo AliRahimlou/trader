@@ -4,7 +4,8 @@ import {readinessView,readinessAction,readinessMarkup,readinessKey,readinessTime
 import {dailyReviewView,dailyReviewMarkup,fetchDailyReview,previousReviewDay,reviewDay,validReviewDay} from './daily-review.mjs';
 import {chartWidth,defaultTheme,drawPriceChart,drawVixChart,levelsTableRows,chartStatus} from './chart.mjs';
 import {liveTradeMarkup,liveTradeView,lastTradeMarkup,LIVE_POLL_MS} from './live-trade.mjs';
-import {breakoutMarkup} from './breakout.mjs';
+import {breakoutMarkup,breakoutStatus} from './breakout.mjs';
+import {scorecardMarkup} from './scorecard.mjs';
 const localPreview = location.port === '5173' && ['127.0.0.1','localhost'].includes(location.hostname);
 const api = localPreview ? new URL(`http://${location.hostname}:8011/api/`) : new URL('./api/',document.baseURI);
 const $ = id => document.getElementById(id);
@@ -16,7 +17,7 @@ let strategySaving=false,rangeDirty=false,strategyError='',pendingStrategy=null,
 let cryptoRechecking=false,cryptoRecheckMessage='',cryptoRecheckCompleted=false;
 let liveReviewFingerprint=null,strategyReviewFingerprint=null;
 let readinessRendered=null,readinessAnnounced='';
-let breakoutRendered=null;
+let breakoutRendered=null,scorecardRendered=null;
 let dailySelectedDay=null,dailyHistory=null,dailyReviewLoading=false,dailyReviewError='',dailyReviewGeneration=0;
 // Live trade card: display only. The snapshot carries it; while a trade is open a lighter
 // read refreshes it every few seconds. Nothing here can change a trade or an order.
@@ -39,7 +40,7 @@ function renderLiveTrade() {
   if(html!==liveRendered){slot.innerHTML=html;liveRendered=html;}
   slot.hidden=!html;
   const view=liveView?.live_trade?liveTradeView(liveView.live_trade,{now,elapsed}):null;
-  document.title=view?`${view.pnl} · ${view.symbol} · Pivot`:'Pivot · Socrates';
+  document.title=view?`${view.pnl} · ${view.symbol} · Pivot`:'Pivot · Same-Day Breakout';
 }
 async function refreshLive() {
   if(liveFetching)return;liveFetching=true;
@@ -94,7 +95,7 @@ function renderChart() {
 }
 function scheduleChartRender() { if(!chartSupported())return;cancelAnimationFrame(chartFrame);chartFrame=requestAnimationFrame(renderChart); }
 async function refreshChart() {
-  if(chartFetching||!chartSupported())return;chartFetching=true;
+  if(chartFetching||!chartSupported()||$('socrates-family').hidden)return;chartFetching=true;
   try {
     const response=await fetch(new URL('chart',api),{cache:'no-store',signal:AbortSignal.timeout(8000)});
     const next=await response.json().catch(()=>null);
@@ -108,7 +109,20 @@ function permissionFingerprint() {
 }
 const LIVE_RECONCILE_MS=60000;
 function acceptSnapshot(next) { snapshot=next;displayClock.accept(next);if(!acceptLive(next)&&!('live_trade' in (next||{})))liveView=null; }
-bindStrategyView(document,{onChange:()=>{renderStrategyFamilies();renderDailyReview();scheduleChartRender();}});
+bindStrategyView(document,{onChange:()=>{renderStrategyFamilies();renderDailyReview();if(!chartData)refreshChart();scheduleChartRender();}});
+// Daily scorecard: saved comparisons only, so a slow poll is enough.
+async function refreshScorecard() {
+  const card=$('scorecard');if(!card)return;
+  try {
+    const response=await fetch(new URL('scorecard',api),{cache:'no-store',signal:AbortSignal.timeout(8000)});
+    if(!response.ok)throw Error();
+    const html=scorecardMarkup(await response.json());
+    if(html===scorecardRendered)return;
+    const open=card.querySelector?.('details')?.open===true;
+    card.innerHTML=html;scorecardRendered=html;
+    const details=card.querySelector?.('details');if(details)details.open=open;
+  } catch { if(scorecardRendered===null)card.innerHTML='<h2 id="scorecard-title">Daily scorecard</h2><p class="help">The scorecard could not be loaded. Trading is not affected.</p>'; }
+}
 function renderDailyReview() {
   const report=dailySelectedDay?dailyHistory:snapshot?.daily_review;
   const selected=$('strategy-view').value;
@@ -357,6 +371,13 @@ function render() {
     $('status-title').textContent='App worker needs attention';
     $('status-text').textContent=operations.workerDetail+'. Data and order progress must be checked.';
   }
+  const engine=$('strategy-view').value==='breakout'&&!liveError?breakoutStatus(s.breakout,{now,liveOn:s.live_enabled===true}):null;
+  if(engine){
+    $('execution-scope').textContent='Live money · Same-Day Breakout';
+    $('status-title').textContent=engine.title;$('status-text').textContent=engine.text;
+    $('analysis-updated').textContent=ago(engine.at,now);
+    document.querySelector('.status-bar')?.setAttribute('data-tone',engine.ok?'ok':'attention');
+  }
   $('operation-incident').hidden=!operations.incident;
   $('operation-incident').textContent=operations.incident;
   const cryptoAlert=globalCryptoAlert(s);
@@ -529,3 +550,4 @@ for(const id of ['chart-1h','chart-4h'])$(id).addEventListener('click',()=>{char
 if(typeof window!=='undefined')window.addEventListener('resize',scheduleChartRender);
 refresh();setInterval(refresh,10000);
 setInterval(liveTick,1000);
+if(typeof window!=='undefined'){refreshScorecard();setInterval(refreshScorecard,300000);}

@@ -17,10 +17,12 @@ QQQ approximation is used and reported as such. Each trade uses the whole
 equity; ``cost`` is charged per side as a fraction of notional.
 
 Sessions: only full regular sessions (78 bars from 09:30 to 15:55 starts) with no
-missing bar are kept, so half days and gappy days are skipped. As in the
-reference, ``prev_close`` is the previous KEPT session's last close and the first
-15 kept sessions are warm-up. (Live trading uses the previous calendar
-session's close; the two differ only after a skipped session.)
+missing bar are traded or used for sigma. Scheduled early closes are never full:
+their after-hours prints are dropped at 13:00 (before 5.1 those prints made
+recent half days look complete and distorted the bands for the next 14
+sessions). ``prev_close`` is the previous session's last regular close, half days
+included, exactly as in live trading; if that closing bar is missing the day is
+skipped. The first 15 full sessions are warm-up.
 
 This is research tooling: synthetic or historical results are not a promise of
 future returns.
@@ -54,31 +56,45 @@ def load(path_or_data):
     return {symbol: [_bar(row) for row in rows] for symbol, rows in bars.items() if symbol in ('QQQ', 'TQQQ', 'SQQQ')}
 
 
-def full_sessions(bars):
-    """Full, gap-free regular sessions in date order (half days and gappy days dropped)."""
+def all_sessions(bars):
+    """Every session with a bar, in date order, with its real close (13:00 on early closes)."""
     by_day = defaultdict(list)
     for bar in bars:
         local = bar.start.astimezone(sig.ET)
         if time(9, 30) <= local.time() < time(16, 0):
             by_day[local.date()].append(bar)
-    sessions, skipped = [], []
+    sessions = []
     for day in sorted(by_day):
         open_ = datetime.combine(day, time(9, 30), sig.ET)
-        session = sig.Session(day.isoformat(), open_, datetime.combine(day, time(16, 0), sig.ET),
-                              tuple(sorted(by_day[day], key=lambda b: b.start)))
-        (sessions if session.complete else skipped).append(session)
-    return sessions, [s.day for s in skipped]
+        close = datetime.combine(day, time(13, 0) if sig.early_close(day) else time(16, 0), sig.ET)
+        sessions.append(sig.Session(day.isoformat(), open_, close,
+                                    tuple(sorted((b for b in by_day[day] if b.start < close), key=lambda b: b.start))))
+    return sessions
+
+
+def full_sessions(bars):
+    """Full, gap-free regular sessions in date order, and the skipped days (half days and gappy days)."""
+    kept, skipped = [], []
+    for session in all_sessions(bars):
+        (kept if session.full and session.complete else skipped).append(session)
+    return kept, [s.day for s in skipped]
 
 
 def run(data, *, cost=0.0003, schedule_name=sig.DEFAULT_SCHEDULE, shorts=True):
     series = load(data)
+    everything = all_sessions(series['QQQ'])
     sessions, skipped = full_sessions(series['QQQ'])
+    before = {later.day: earlier for earlier, later in zip(everything, everything[1:])}
     etf = {symbol: {b.start: b for b in series.get(symbol, [])} for symbol in ('TQQQ', 'SQQQ')}
     approximated = not etf['TQQQ'] or (shorts and not etf['SQQQ'])
-    trades, missing_prices = [], 0
+    trades, missing_prices, missing_prev_close = [], 0, []
     for i in range(WARMUP, len(sessions)):
         session = sessions[i]
-        for trade in sig.simulate_session(session, prev_close=sessions[i - 1].bars[-1].close,
+        prev_close = sig.previous_close([before[session.day]], session.day)
+        if prev_close is None:
+            missing_prev_close.append(session.day)
+            continue
+        for trade in sig.simulate_session(session, prev_close=prev_close,
                                           history=sessions[i - 14:i], schedule_name=schedule_name, shorts=shorts):
             symbol = sig.SYMBOLS[trade['side']]
             entry_at = datetime.combine(datetime.fromisoformat(session.day).date(),
@@ -102,7 +118,7 @@ def run(data, *, cost=0.0003, schedule_name=sig.DEFAULT_SCHEDULE, shorts=True):
                            'gross': gross, 'net': net, 'exit_reason': trade['exit_reason']})
     result = statistics(trades, sessions[WARMUP:] if len(sessions) > WARMUP else [])
     result.update(schedule=schedule_name, shorts_enabled=shorts, cost_per_side=cost, sessions_used=max(0, len(sessions) - WARMUP),
-                  sessions_skipped=skipped, trades_missing_etf_prices=missing_prices, etf_prices_approximated=approximated,
+                  sessions_skipped=skipped, sessions_without_prev_close=missing_prev_close, trades_missing_etf_prices=missing_prices, etf_prices_approximated=approximated,
                   trades=trades)
     return result
 

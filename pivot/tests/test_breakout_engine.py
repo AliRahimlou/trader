@@ -739,3 +739,47 @@ def test_every_order_and_decision_is_logged_as_json(rig, capsys):
     rig.at(10, 30, 5)
     events = [json.loads(line)['event'] for line in capsys.readouterr().out.splitlines() if line.startswith('{')]
     assert {'decision', 'order_submit', 'order_update', 'entry_filled'} <= set(events)
+
+
+# ------------------------------------------------------------------ 5.1 fixes
+def test_missing_previous_close_is_retried_and_never_costs_the_day(rig):
+    breakout_up(rig)
+    real = rig.bars.bars
+    late = {'on': True}
+
+    def bars(start, end, calendar, feed):
+        rows = real(start, end, calendar, feed)
+        if late['on'] and feed == 'sip':
+            last = max(b.start for b in rows)
+            rows = [b for b in rows if b.start != last]
+        return rows
+    rig.bars.bars = bars
+    rig.at(9, 45)
+    rig.at(10, 30, 5)
+    assert rig.engine.bstore.decision(f'{DAY}T1030') is None, 'still inside the window: wait, do not record a skip'
+    assert entries(rig.broker) == []
+    late['on'] = False
+    rig.at(10, 31, 20)
+    assert rig.engine.bstore.decision(f'{DAY}T1030')['action'] == 'enter_long'
+    assert len(entries(rig.broker)) == 1
+
+
+def test_yesterdays_trade_message_does_not_linger(rig):
+    breakout_up(rig)
+    rig.at(10, 30, 5)
+    fade(rig, 1125)
+    rig.at(11, 30, 5)
+    assert 'trade finished' in rig.engine.message
+    rig.at(9, 45, day=DAY + timedelta(days=1))
+    assert rig.engine.message == 'No open trade. Waiting for the next decision time.'
+
+
+def test_view_shows_the_next_bands_and_recent_trades(rig):
+    breakout_up(rig)
+    rig.at(10, 30, 5)
+    fade(rig, 1125)
+    rig.at(11, 30, 5)
+    view = rig.engine.snapshot()
+    assert view['next_decision_at'] == view['next_levels']['at'] and 'T12:30' in view['next_decision_at']
+    assert view['next_levels']['ub'] == pytest.approx(100.4) and view['next_levels']['lb'] == pytest.approx(99.6)
+    assert [t['reason'] for t in view['recent_trades']] == ['signal_exit'] and view['recent_trades'][0]['day'] == DAY.isoformat()

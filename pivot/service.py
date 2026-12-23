@@ -115,6 +115,13 @@ class Service:
         # crypto observers, so no crypto market data is polled. The crypto
         # execution worker still runs to manage any stranded position.
         self.crypto_observers_paused = feature_flags.crypto_paused()
+        self.scorecard = None
+        if self.breakout is not None and callable(getattr(feeds, 'stock_calendar', None)):
+            try:
+                from .scorecard import Scorecard
+                self.scorecard = Scorecard(self.breakout.bstore, feeds, str(store.path) + '.scorecard.sqlite3')
+            except Exception:
+                logger.exception('Scorecard is unavailable; trading is unaffected')
         self.activity_ledger = None
         self.daily_reviews = None
         self.review_collection = {'status': 'starting', 'last_attempt_at': None,
@@ -312,6 +319,7 @@ class Service:
                     self.deposits.refresh()  # Goal tracker only; hourly, never on the trading path.
                 except Exception:
                     pass
+            self.refresh_scorecard()  # After the close only; reads market history, never trades.
             with self.lock:
                 ready = self.state.get('account_at') is not None
             self.stop_event.wait(300 if ready else 30)
@@ -546,6 +554,21 @@ class Service:
                 self.state['input_archive'] = {'status':'unavailable',
                     'detail':'Complete input history could not be saved. Check archive storage; decision summaries remain separate.'}
 
+    def refresh_scorecard(self, now=None):
+        """Reporting thread only. A failure is shown on the card and retried later."""
+        if self.scorecard is None:
+            return
+        try:
+            self.scorecard.refresh(now)
+        except Exception:
+            self.scorecard.error = 'The latest day could not be scored; trying again soon.'
+            logger.exception('Scorecard refresh failed')
+
+    def scorecard_view(self, days=30):
+        if self.scorecard is None:
+            return {'status': 'unavailable', 'error': 'The scorecard is not available in this runtime.', 'summary': None, 'days': []}
+        return self.scorecard.view(days)
+
     def refresh_breakout(self):
         self.breakout.tick()
 
@@ -661,17 +684,22 @@ class Service:
                           *['Socrates: ' + line for line in POLICY['summary']]]}, version='video-execution-v5', runtime='Video strategies · owner-controlled execution', legacy_loaded=False)
         result['socrates_readiness'] = self.socrates_readiness(result)
         result['breakout'] = self.breakout_snapshot(result.get('account') if isinstance(result.get('account'), dict) else None)
-        result.update(self.live_trade(result))
+        result.update(self.live_trade(result, breakout=result['breakout']))
         return result
 
-    def live_trade(self, state=None):
-        """The open Socrates trade as the owner watches it, plus the last finished one; read-only.
+    def live_trade(self, state=None, breakout=None):
+        """The open trade as the owner watches it, plus the last finished one; read-only.
+
+        The Same-Day Breakout engine is the one that trades, so its trade comes first; an
+        open Socrates trade from an older release would still be shown.
 
         Uses only what the workers already hold: the durable trade record, the
         executor's latest management quote, and the account worker's positions,
         orders, clock and QQQ quote. No broker call is made here.
         """
-        from .live_trade import build_live_trade, build_last_trade
+        from .breakout_engine import STOP_FRACTION
+        from .live_trade import (build_breakout_trade, build_last_breakout_trade, build_last_trade, build_live_trade,
+                                 latest_trade)
         if state is None:
             with self.lock:
                 state = {key: deepcopy(self.state.get(key)) for key in ('positions', 'orders', 'clock', 'quote')}
@@ -683,7 +711,12 @@ class Service:
                                         positions=state.get('positions'), orders=state.get('orders'),
                                         clock=state.get('clock'), signal_quote=state.get('quote'),
                                         message=self.executor.message)
-            last = build_last_trade(self.store.latest_filled_trade())
+            if breakout is None and self.breakout is not None:
+                breakout = self.breakout_snapshot()
+            breakout = breakout or {}
+            live = build_breakout_trade(breakout, stop_fraction=STOP_FRACTION, clock=state.get('clock')) or live
+            last = latest_trade(build_last_breakout_trade(next(iter(breakout.get('recent_trades') or []), None)),
+                                build_last_trade(self.store.latest_filled_trade()))
         except Exception:
             logger.exception('Live trade view could not be built')
             return {'live_trade': None, 'last_trade': None,

@@ -60,6 +60,23 @@ SCHEDULES = {
 DEFAULT_SCHEDULE = 'reference'
 
 
+def early_close(day):
+    """True on the scheduled 13:00 New York closes: July 3, the Friday after Thanksgiving, December 24.
+
+    Offline tools have no exchange calendar. After-hours prints fill the
+    13:00-16:00 bars on these days, so bar counts alone make them look like full
+    sessions. The live engine uses the broker calendar and never needs this.
+    When the holiday falls on a weekend the day before it is either a full
+    holiday (no bars at all) or an ordinary session.
+    """
+    weekday = day.weekday()
+    if day.month == 7 and day.day == 3:
+        return weekday <= 3       # July 4 is Tuesday to Friday
+    if day.month == 12 and day.day == 24:
+        return weekday <= 3       # Christmas is Tuesday to Friday
+    return day.month == 11 and weekday == 4 and 23 <= day.day <= 29
+
+
 def hm_of(at):
     """Integer HHMM of an aware datetime in New York time."""
     local = at.astimezone(ET)
