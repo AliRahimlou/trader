@@ -60,8 +60,9 @@ def bitcoin_snapshot(now):
 
 @pytest.mark.parametrize('method', ['prior_day_sweep', 'four_hour_retest'])
 @pytest.mark.parametrize('first', ['stock', 'crypto'])
-def test_both_analyzers_complete_five_dollar_shared_account_lifecycles(tmp_path, method, first):
+def test_both_analyzers_complete_five_dollar_shared_account_lifecycles(tmp_path, method, first, monkeypatch):
     snapshot, now = stock_snapshot(method)
+    monkeypatch.setenv('PIVOT_CAPITAL_MODE', 'budget_split')
     stock, crypto, venue, main, crypto_store, portfolio = shared_engines(tmp_path)
     venue.at = now
     stock_price = Decimal(str(snapshot['setup']['entry']))

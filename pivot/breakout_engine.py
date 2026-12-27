@@ -29,6 +29,7 @@ import sys
 from threading import Lock
 
 from . import breakout as signal
+from . import capital, guardrails
 from .breakout_store import BreakoutStore
 from .broker import BREAKOUT_SYMBOLS, BrokerRejected
 from .deployment import DeploymentHold
@@ -166,6 +167,7 @@ class BreakoutEngine:
         self.last_error = None
         self.last_tick_at = None
         self.blockers = []
+        self.portfolio = None
         self._calendar = None          # (ET day, {day: {'open','close'}})
         self._history = {}             # ET day -> {'sessions','sigma','prev_close','history','error'}
         self._history_attempt = None
@@ -326,14 +328,22 @@ class BreakoutEngine:
             journal('startup_unrecorded_position', symbols=[p['symbol'] for p in reads['positions'] if p.get('symbol') in OUR_SYMBOLS])
 
     def _hygiene(self, reads, now):
-        """The account must hold nothing except this engine's one TQQQ or SQQQ position."""
+        """The account must hold nothing except this engine's one TQQQ or SQQQ position.
+
+        Budget-split mode may also hold proven crypto symbols; time-share requires
+        crypto to be flat before the equity window, so foreign crypto still blocks.
+        """
         blockers = []
         trade = self.bstore.active_trade()
         ours = {op['payload']['client_order_id'] for op in (trade or {}).get('ops', {}).values()}
-        foreign_positions = sorted({p.get('symbol') or '?' for p in reads['positions'] if p.get('symbol') not in OUR_SYMBOLS})
+        allow_crypto = capital.capital_mode() == capital.BUDGET_SPLIT
+        foreign_positions = sorted({p.get('symbol') or '?' for p in reads['positions']
+                                    if p.get('symbol') not in OUR_SYMBOLS
+                                    and not (allow_crypto and capital.is_crypto_symbol(p.get('symbol')))})
         held = sorted({p['symbol'] for p in reads['positions'] if p.get('symbol') in OUR_SYMBOLS})
         foreign_orders = sorted({o.get('symbol') or '?' for o in reads['orders']
-                                 if not (o.get('client_order_id') or '').startswith(CLIENT_PREFIX)})
+                                 if not (o.get('client_order_id') or '').startswith(CLIENT_PREFIX)
+                                 and not (allow_crypto and capital.is_crypto_symbol(o.get('symbol')))})
         if foreign_positions or foreign_orders:
             blockers.append('foreign_exposure')
             self._incident(now, 'foreign_exposure', key=','.join(foreign_positions + foreign_orders),
@@ -630,6 +640,8 @@ class BreakoutEngine:
     def _exit_due(self, trade, reads, now):
         if not self._market_open(reads, now):
             return None
+        if guardrails.close_on_live_off() and not self.live():
+            return 'live_off_flatten'
         if self._seconds_to_close(reads, now) <= FLATTEN_SECONDS:
             return 'flatten_1555'
         if trade.get('overnight') or trade['day'] != self._day(now):
@@ -789,8 +801,16 @@ class BreakoutEngine:
             reasons.append('shorts_disabled')
         if self.bstore.active_trade() is not None:
             reasons.append('trade_active')
-        if reads['positions'] or reads['orders']:
+        allow_crypto = capital.capital_mode() == capital.BUDGET_SPLIT
+        blocking_positions = [p for p in reads['positions']
+                              if not (allow_crypto and capital.is_crypto_symbol(p.get('symbol')))]
+        blocking_orders = [o for o in reads['orders']
+                           if not (allow_crypto and (capital.is_crypto_symbol(o.get('symbol'))
+                                                     or str(o.get('client_order_id') or '').startswith('cr-')))]
+        if blocking_positions or blocking_orders:
             reasons.append('account_not_flat')
+        if not capital.family_may_enter('breakout', now):
+            reasons.append('capital_budget')
         reasons.extend(b for b in self.blockers if b not in reasons)
         day = self._day(now)
         incidents = self.bstore.incidents_for_day(day)
@@ -814,6 +834,43 @@ class BreakoutEngine:
             reasons.append('decision_stale')
         return reasons
 
+    def _assert_entry_slippage(self, symbol):
+        """Skip the entry when the live quote has drifted past the configured cap."""
+        quote_fn = getattr(self.broker, 'breakout_quote', None) or getattr(self.broker, 'quote', None)
+        if not callable(quote_fn):
+            if guardrails.max_slippage() == 0:
+                return
+            journal('entry_skipped', skip_reason='max_slippage', detail='quote_unavailable', symbol=symbol)
+            raise Waiting('Skipped: live quote unavailable for the max-slippage check')
+        try:
+            quote = quote_fn(symbol)
+            bid = decimal(quote.get('bp', quote.get('bid')))
+            ask = decimal(quote.get('ap', quote.get('ask')))
+            mid = (bid + ask) / 2
+        except Exception:
+            journal('entry_skipped', skip_reason='max_slippage', detail='quote_unavailable', symbol=symbol)
+            raise Waiting('Skipped: live quote unavailable for the max-slippage check') from None
+        ok, detail = guardrails.check_entry_slippage(quote, mid, 'buy')
+        if not ok:
+            journal('entry_skipped', skip_reason='max_slippage', symbol=symbol,
+                    **{k: v for k, v in detail.items() if k != 'reason'})
+            raise Waiting('Skipped: live quote drift exceeds the max-slippage cap')
+
+    def flatten_for_live_off(self):
+        """Optional close-on-stop: flatten the open breakout trade after Live is turned off."""
+        if not guardrails.close_on_live_off():
+            return None
+        trade = self.bstore.active_trade()
+        if trade is None:
+            return None
+        now = self.now()
+        reads = self._read_broker()
+        trade['exit_request'] = {'reason': 'live_off_flatten'}
+        self.bstore.save_trade(trade)
+        self._manage(trade, reads, now)
+        journal('live_off_flatten', trade_id=trade['id'], symbol=trade['symbol'])
+        return trade
+
     def _enter(self, decision, side, reads, now):
         blockers = self.entry_blockers(reads, now, side=side, decision=decision)
         if blockers:
@@ -836,8 +893,12 @@ class BreakoutEngine:
                         or asset.get('tradable') is not True or asset.get('fractionable') is not True):
                     raise Waiting(f'{symbol} is not tradable/fractionable at the broker')
                 notional = entry_notional(account)
+                if capital.capital_mode() == capital.BUDGET_SPLIT:
+                    cap = capital.engine_budget('breakout', account.get('equity'))
+                    notional = min(notional, cents_down(cap - BUYING_POWER_BUFFER) if cap > BUYING_POWER_BUFFER else Decimal('0'))
                 if notional < MINIMUM_NOTIONAL:
                     raise Waiting('Buying power is below the $1 minimum order')
+                self._assert_entry_slippage(symbol)
                 trade = {'id': f'{CLIENT_PREFIX}{decision["id"]}-{side[0].upper()}', 'engine': ENGINE,
                          'day': decision['day'], 'decision_id': decision['id'], 'symbol': symbol, 'side': side,
                          'direction': 'long', 'stage': 'entering', 'created_at': now.isoformat(),

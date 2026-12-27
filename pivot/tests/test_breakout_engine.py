@@ -89,6 +89,12 @@ class FakeBroker:
     def asset(self, symbol):
         return {'symbol': symbol, 'status': 'active', 'tradable': True, 'fractionable': True, **self.asset_overrides}
 
+    def quote(self, symbol):
+        price = self.prices[symbol]
+        half = Decimal('0.01')
+        return {'symbol': symbol, 't': self.at.isoformat(), 'bp': str(price - half), 'ap': str(price + half),
+                'bs': 100, 'as': 100}
+
     def lookup(self, client_id):
         order = self.book.get(client_id)
         if order and order['status'] == 'pending_cancel':
