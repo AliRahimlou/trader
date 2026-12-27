@@ -150,6 +150,7 @@ def test_paused_executor_still_protects_via_native_stop_fill(engine, monkeypatch
 def test_environment_override_re_enables_the_engine(engine, monkeypatch):
     e, b, crypto, _, portfolio = engine
     monkeypatch.setenv('PIVOT_CRYPTO_PAUSED', 'false')
+    monkeypatch.setenv('PIVOT_CRYPTO_MODE', 'live')
     tick(e)
     assert [o['side'] for o in b.sent] == ['buy', 'sell'] and portfolio.family_enabled('range_reversal')
     assert e.snapshot()['paused'] is False
@@ -162,6 +163,7 @@ def test_portfolio_treats_paused_crypto_as_off_and_socrates_as_selected(tmp_path
     assert portfolio.family_enabled('socrates') is True
     assert portfolio.family_enabled('range_reversal') is False
     monkeypatch.setenv('PIVOT_CRYPTO_PAUSED', '0')
+    monkeypatch.setenv('PIVOT_CRYPTO_MODE', 'live')
     assert portfolio.family_enabled('range_reversal') is True
     def broken():
         raise RuntimeError('flag unreadable')
@@ -198,17 +200,14 @@ def test_paused_service_starts_no_crypto_observer_and_reports_ready_workers(tmp_
     monkeypatch.setattr('pivot.range_watch.RangeWatch.start', lambda self, event: started.append(self.symbol))
     feeds = ReadOnlyFeeds({})
     app = Service(feeds, Store(tmp_path / 'state.db'), broker=AlpacaBroker(feeds))
-    assert app.crypto_observers_paused is True
-    assert app.range_watch is None and app.extra_range_watches == {} and app.range_watch_error is None
+    assert app.crypto_observers_paused is False, 'shadow/paper crypto still observes BTC/ETH'
+    assert app.range_watch is not None and 'ETH/USD' in app.extra_range_watches
     assert app.crypto_executor is not None, 'crypto objects stay importable for read-only views'
     app.start()
     names = {thread.name for thread in app.threads}
-    # 5.0: only the account reader and the Same-Day Breakout engine are scheduled.
-    # The Socrates analysis/execution and crypto execution loops never run, so
-    # neither engine can submit an entry.
-    assert {'pivot-account', 'pivot-breakout'} <= names
+    # Live crypto execution stays unscheduled. Shadow observation may run.
+    assert {'pivot-account', 'pivot-breakout', 'pivot-shadow'} <= names
     assert not names & {'pivot-data', 'pivot-execution', 'pivot-crypto_execution'}
-    assert not any(name.startswith('pivot-range') for name in names) and started == []
     registered = {row['name'] for row in app.worker_health()['workers']}
     assert registered == {'account', 'breakout'}
     for name in registered:
@@ -220,6 +219,7 @@ def test_paused_service_starts_no_crypto_observer_and_reports_ready_workers(tmp_
 
 def test_unpaused_service_still_builds_observers(tmp_path, monkeypatch):
     monkeypatch.setenv('PIVOT_CRYPTO_PAUSED', '0')
+    monkeypatch.setenv('PIVOT_CRYPTO_MODE', 'live')
     app = Service(ReadOnlyFeeds({}), Store(tmp_path / 'state.db'))
     assert app.crypto_observers_paused is False and app.range_watch is not None
 
@@ -280,6 +280,7 @@ def test_snapshot_keeps_a_managed_crypto_position_status_while_paused(tmp_path, 
 
 def test_snapshot_with_override_keeps_the_full_crypto_family(tmp_path, monkeypatch):
     monkeypatch.setenv('PIVOT_CRYPTO_PAUSED', '0')
+    monkeypatch.setenv('PIVOT_CRYPTO_MODE', 'live')
     service, _ = paused_snapshot_service(tmp_path)
     result = service.snapshot()
     assert result['strategy_pause']['range_reversal'] == {
@@ -340,6 +341,7 @@ def test_socrates_changes_through_the_same_endpoint_still_work_while_paused(tmp_
 
 def test_crypto_changes_through_the_endpoint_work_again_with_the_override(tmp_path, monkeypatch):
     monkeypatch.setenv('PIVOT_CRYPTO_PAUSED', '0')
+    monkeypatch.setenv('PIVOT_CRYPTO_MODE', 'live')
     service, _, _ = api_service(tmp_path)
     with TestClient(create_app(service, background=False)) as client:
         response = client.put('/api/strategies', json={'range_reversal': {
@@ -356,6 +358,7 @@ def test_pause_does_not_change_deployment_permission_or_readiness(tmp_path, monk
     enable(service.executor)
     app = create_app(service, background=False, deployment_lock=tmp_path / 'deployment.lock')
     monkeypatch.setenv('PIVOT_CRYPTO_PAUSED', '0')
+    monkeypatch.setenv('PIVOT_CRYPTO_MODE', 'live')
     unpaused_token = _deployment_permission(service.store)[1]
     with TestClient(app) as client:
         unpaused = client.get('/api/deployment-readiness').json()

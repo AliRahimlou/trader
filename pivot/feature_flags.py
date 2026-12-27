@@ -97,3 +97,13 @@ def socrates_tradable(candidate, rules=None):
     candidate = candidate if isinstance(candidate, dict) else {}
     return candidate.get('direction') != 'short' or (
         rules['shorts_live'] and (rules['sweep_shorts'] or candidate.get('strategy_id') != 'prior_day_sweep'))
+
+
+def crypto_shadow_enabled():
+    from .shadow import crypto_shadow_enabled as enabled
+    return enabled()
+
+
+def crypto_live_orders_allowed():
+    from .shadow import crypto_live_orders_allowed as allowed
+    return allowed()

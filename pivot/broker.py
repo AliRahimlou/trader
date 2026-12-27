@@ -71,6 +71,12 @@ class AlpacaBroker:
             return self.feeds.quote()
         return self._latest_stock_quote(symbol)
 
+    def breakout_quote(self, symbol):
+        """Latest NBBO for TQQQ/SQQQ, used only by the max-slippage entry guard."""
+        if symbol not in BREAKOUT_SYMBOLS:
+            raise ValueError('Only TQQQ and SQQQ breakout quotes are supported')
+        return self._latest_stock_quote(symbol)
+
     def _latest_stock_quote(self, symbol):
         """Same validation as the QQQ feed quote, for the proxy symbol's own NBBO."""
         raw = self.feeds.get('stocks', f'/v2/stocks/{symbol}/quotes/latest', {'feed': self.feeds.feed})

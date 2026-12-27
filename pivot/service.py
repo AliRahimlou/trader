@@ -92,6 +92,7 @@ class Service:
             from .broker import BREAKOUT_SYMBOLS
             bars = AlpacaBars(feeds) if callable(getattr(feeds, 'stock_bars', None)) else None
             self.breakout = BreakoutEngine(broker, store, bars)
+            self.breakout.portfolio = self.portfolio
             self.portfolio.register('breakout', self.breakout.bstore.active_trades, symbols=BREAKOUT_SYMBOLS)
             if callable(getattr(feeds, 'get', None)):
                 self.deposits = DepositTracker(feeds)
@@ -111,10 +112,14 @@ class Service:
         self.range_watch_error = None
         self.extra_range_watches = {}
         self.extra_range_errors = {}
-        # Decided once at start: a paused release never builds or starts the
-        # crypto observers, so no crypto market data is polled. The crypto
-        # execution worker still runs to manage any stranded position.
-        self.crypto_observers_paused = feature_flags.crypto_paused()
+        # Live crypto stays paused by default. Shadow/paper may still observe
+        # BTC/USD and ETH/USD so the forward-test lane can record simulated fills.
+        self.crypto_shadow = feature_flags.crypto_shadow_enabled()
+        self.crypto_observers_paused = feature_flags.crypto_paused() and not self.crypto_shadow
+        from .shadow import ShadowLane
+        from .shadow_store import ShadowStore
+        self.shadow_store = ShadowStore(str(store.path) + '.shadow.sqlite3')
+        self.shadow = ShadowLane(self.shadow_store, quotes=self._shadow_quote, account=self._shadow_account)
         self.activity_ledger = None
         self.daily_reviews = None
         self.review_collection = {'status': 'starting', 'last_attempt_at': None,
@@ -138,7 +143,8 @@ class Service:
                 self.range_watch = RangeWatch(BitcoinBars(feeds.alpaca_headers), str(store.path) + '.range-observations.sqlite3')
             except Exception:
                 self.range_watch_error = 'Bitcoin observation worker could not be initialized.'
-            for symbol in SYMBOLS[1:]:
+            extra_symbols = SYMBOLS[1:] if not feature_flags.crypto_paused() else ('ETH/USD',)
+            for symbol in extra_symbols:
                 try:
                     self.extra_range_watches[symbol] = RangeWatch(
                         BitcoinBars(feeds.alpaca_headers, symbol=symbol),
@@ -185,6 +191,10 @@ class Service:
             review_thread = Thread(target=self._review_loop, name='pivot-daily-review', daemon=True)
             self.threads.append(review_thread)
             review_thread.start()
+        if self.shadow:
+            shadow_thread = Thread(target=self._shadow_loop, name='pivot-shadow', daemon=True)
+            self.threads.append(shadow_thread)
+            shadow_thread.start()
         if self.range_watch:
             try:
                 self.range_watch.start(self.stop_event)
@@ -570,6 +580,35 @@ class Service:
         with self.lock:
             self.state['crypto_worker_error'] = None
 
+    def _shadow_quote(self, symbol):
+        from .capital import is_crypto_symbol
+        if is_crypto_symbol(symbol) and self.crypto_executor is not None:
+            return self.crypto_executor.broker.quote(symbol)
+        broker = getattr(self.executor, 'broker', None) if self.executor else None
+        if broker is not None and callable(getattr(broker, 'quote', None)):
+            return broker.quote(symbol)
+        raise ValueError('Shadow quotes are unavailable')
+
+    def _shadow_account(self):
+        broker = getattr(self.executor, 'broker', None) if self.executor else None
+        if broker is not None and callable(getattr(broker, 'account', None)):
+            return broker.account()
+        return None
+
+    def refresh_shadow(self):
+        try:
+            self.shadow.manage_crypto(self.range_analyses())
+        except Exception:
+            logger.exception('Shadow lane cycle failed')
+
+    def _shadow_loop(self):
+        while not self.stop_event.is_set():
+            self.refresh_shadow()
+            self.stop_event.wait(10)
+
+    def shadow_snapshot(self, limit=50):
+        return self.shadow.snapshot(limit)
+
     def reconcile_crypto(self, payload):
         if payload != {}:
             raise ValueError('Crypto reconciliation accepts no settings or order instructions')
@@ -583,6 +622,19 @@ class Service:
             raise ValueError('Broker execution is not configured')
         with self.portfolio.admit():
             self.executor.set_live(payload)
+        if payload.get('enabled') is False:
+            from . import guardrails
+            if guardrails.close_on_live_off():
+                if self.breakout is not None:
+                    try:
+                        self.breakout.flatten_for_live_off()
+                    except Exception:
+                        logger.exception('Close-on-stop flatten needs attention')
+                if self.crypto_executor is not None:
+                    try:
+                        self.crypto_executor._guardrail_exits()
+                    except Exception:
+                        logger.exception('Crypto close-on-stop flatten needs attention')
         return self.snapshot()
 
     def snapshot(self):
@@ -661,6 +713,14 @@ class Service:
                           *['Socrates: ' + line for line in POLICY['summary']]]}, version='video-execution-v5', runtime='Video strategies · owner-controlled execution', legacy_loaded=False)
         result['socrates_readiness'] = self.socrates_readiness(result)
         result['breakout'] = self.breakout_snapshot(result.get('account') if isinstance(result.get('account'), dict) else None)
+        result['capital'] = self.portfolio.capital_snapshot()
+        try:
+            result['shadow'] = {'lane': 'shadow', 'live_orders': False,
+                                'performance': self.shadow.performance(),
+                                'open_trades': len(self.shadow.store.active_trades()),
+                                'crypto_shadow': self.crypto_shadow}
+        except Exception:
+            result['shadow'] = {'lane': 'shadow', 'live_orders': False, 'status': 'unavailable'}
         result.update(self.live_trade(result))
         return result
 

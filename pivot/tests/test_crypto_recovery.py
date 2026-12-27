@@ -15,6 +15,7 @@ def crypto_engine_enabled(monkeypatch):
     4.5.1 pauses crypto by default; test_crypto_pause.py covers the paused release.
     """
     monkeypatch.setenv('PIVOT_CRYPTO_PAUSED', '0')
+    monkeypatch.setenv('PIVOT_CRYPTO_MODE', 'live')
 
 
 def test_definitive_rejected_entry_recovers_when_flat_without_mutation_or_permission_change(engine):
