@@ -467,6 +467,48 @@ footer{padding:16px 0 30px;color:var(--muted);font-size:12px;display:flex;justif
   dialog{padding:20px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* Owner overview: balance, position, performance */
+.overview-card{padding:24px 26px}
+.overview-balance h1{font-size:13px;font-weight:650;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted)}
+.overview-balance #balance{display:block;font-size:44px;font-weight:700;letter-spacing:-1.6px;line-height:1.1;margin-top:6px;font-variant-numeric:tabular-nums}
+.overview-change{margin-top:8px;font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.overview-change[data-tone="up"],.overview-pnl[data-tone="up"],.overview-trade-result[data-tone="up"],.overview-metrics b[data-tone="up"]{color:var(--ok)}
+.overview-change[data-tone="down"],.overview-pnl[data-tone="down"],.overview-trade-result[data-tone="down"],.overview-metrics b[data-tone="down"]{color:var(--fail)}
+.overview-meta{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:12px;color:var(--muted);font-size:12px}
+.overview-flat{font-size:20px;font-weight:550;color:var(--text-2);margin-top:4px}
+.overview-symbol{display:flex;align-items:center;gap:10px;font-size:22px}
+.overview-size{margin-top:4px;color:var(--text-2);font-size:15px}
+.overview-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:16px}
+.overview-metrics>div{background:var(--surface-soft);border:1px solid var(--border);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;min-width:0}
+.overview-metrics span{font-size:12px;color:var(--muted)}
+.overview-metrics b{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.4px}
+.overview-metrics em{font-style:normal;font-size:13px;font-weight:600;margin-top:2px}
+.overview-position[data-tone="up"] .overview-pnl,.overview-position[data-tone="up"] em{color:var(--ok)}
+.overview-position[data-tone="down"] .overview-pnl,.overview-position[data-tone="down"] em{color:var(--fail)}
+.overview-trades-title{margin:18px 0 8px;font-size:13px;color:var(--muted);font-weight:650}
+.overview-trades{list-style:none;margin:0;padding:0}
+.overview-trades li{display:grid;grid-template-columns:88px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:10px 0;border-top:1px solid var(--border);font-size:14px}
+.overview-trade-date{color:var(--muted);font-size:13px}
+.overview-trade-result{font-variant-numeric:tabular-nums;font-weight:650;text-align:right}
+.overview-trade-result em{font-style:normal;font-weight:550;margin-left:6px;color:var(--muted)}
+.app-details{margin:8px 0 24px;border:1px solid var(--border);border-radius:16px;background:var(--surface);box-shadow:var(--shadow)}
+.app-details>summary{cursor:pointer;padding:16px 22px;font-size:14px;font-weight:650;color:var(--text-2);list-style:none}
+.app-details>summary::-webkit-details-marker{display:none}
+.app-details>summary:before{content:'+';display:inline-block;width:16px;margin-right:8px;font-weight:700}
+.app-details[open]>summary:before{content:'−'}
+.app-details-body{padding:0 16px 8px}
+.app-details[open]{padding-bottom:72px}
+.app-details .strategy-select-label{margin:4px 6px 10px}
+@media (max-width:600px){
+  .overview-card{padding:18px 16px}
+  .overview-balance #balance{font-size:36px}
+  .overview-change{font-size:16px}
+  .overview-metrics{grid-template-columns:1fr}
+  .overview-trades li{grid-template-columns:72px minmax(0,1fr);gap:4px 10px}
+  .overview-trade-result{grid-column:2;text-align:left}
+  .app-details[open]{padding-bottom:88px}
+}
+
 /* Same-Day Breakout card (display only) */
 .breakout-goal{margin-top:12px}
 .goal-bar{height:10px;border-radius:6px;background:var(--surface-soft);border:1px solid var(--border);overflow:hidden;margin:6px 0}
