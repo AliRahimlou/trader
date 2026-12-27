@@ -81,10 +81,10 @@ class Service:
             if family == 'socrates' else self.crypto_store.control()['enabled'])
         if self.executor:
             self.executor.portfolio = self.portfolio
-        # 5.0: the Same-Day Breakout engine is the ONLY engine that trades. Socrates
-        # and the crypto engine stay importable (their objects still serve the Live
-        # switch, settings and read-only views) but no worker loop ever ticks them,
-        # so neither can submit an entry. See start().
+        # 5.0: Same-Day Breakout is the live equity engine. Socrates stays
+        # importable for the Live switch, settings and read-only views, but its
+        # analysis and execution loops are not scheduled. Live crypto is scheduled
+        # from start() only when this release unpauses crypto and mode is live.
         self.breakout = None
         self.deposits = None
         if broker is not None:
@@ -105,7 +105,10 @@ class Service:
         # Read-only asset facts for the Socrates readiness checklist (QQQ, PSQ);
         # refreshed by the account worker at most every ASSET_REFRESH_SECONDS.
         self._instrument_assets = {}
-        self.workers = WorkerHealth(['account'] + (['breakout'] if self.breakout else []))
+        worker_names = ['account'] + (['breakout'] if self.breakout else [])
+        if self._live_crypto_loop_enabled():
+            worker_names.append('crypto_execution')
+        self.workers = WorkerHealth(worker_names)
         self.archive = None
         self.native_capture = None
         self.range_watch = None
@@ -169,15 +172,23 @@ class Service:
         except Exception:
             self.state['diagnostic_error'] = 'Saved decision trace unavailable; current analysis remains separate'
 
+    def _live_crypto_loop_enabled(self):
+        """Live crypto ticks only when the broker executor exists and this release allows live orders."""
+        return self.crypto_executor is not None and feature_flags.crypto_live_orders_allowed() is True
+
     def start(self):
         if self.threads:
             raise RuntimeError('Workers already started')
-        # 5.0: only the account reader and the Same-Day Breakout engine run. The
-        # Socrates analysis/VIX/input-archive loop and the Socrates and crypto
-        # execution loops are no longer scheduled, so they cannot submit entries
-        # or block anything (the input archive is full in production).
+        # Account + Same-Day Breakout always run. Socrates analysis/VIX/archive
+        # and Socrates execution stay unscheduled. The live crypto execution
+        # loop is restored only when crypto is unpaused and PIVOT_CRYPTO_MODE=live;
+        # the executor still gates entries on Live, policy review, incidents,
+        # the fee gate and time-share capital. Paused or shadow-only crypto
+        # never starts this loop, so it cannot submit live orders.
         loops = [('account', self.refresh_account, 15)]
         if self.breakout: loops.append(('breakout', self.refresh_breakout, 5))
+        if self._live_crypto_loop_enabled() and 'crypto_execution' in self.workers.rows:
+            loops.append(('crypto_execution', self.refresh_crypto_execution, 10))
         for name, function, delay in loops:
             thread=Thread(target=self._loop,args=(name,function,delay),name=f'pivot-{name}',daemon=True)
             self.threads.append(thread)
