@@ -5,6 +5,7 @@ import {dailyReviewView,dailyReviewMarkup,fetchDailyReview,previousReviewDay,rev
 import {chartWidth,defaultTheme,drawPriceChart,drawVixChart,levelsTableRows,chartStatus} from './chart.mjs';
 import {liveTradeMarkup,liveTradeView,lastTradeMarkup,LIVE_POLL_MS} from './live-trade.mjs';
 import {breakoutMarkup} from './breakout.mjs';
+import {positionView,positionMarkup,performanceView,performanceMarkup} from './overview.mjs';
 const localPreview = location.port === '5173' && ['127.0.0.1','localhost'].includes(location.hostname);
 const api = localPreview ? new URL(`http://${location.hostname}:8011/api/`) : new URL('./api/',document.baseURI);
 const $ = id => document.getElementById(id);
@@ -39,7 +40,8 @@ function renderLiveTrade() {
   if(html!==liveRendered){slot.innerHTML=html;liveRendered=html;}
   slot.hidden=!html;
   const view=liveView?.live_trade?liveTradeView(liveView.live_trade,{now,elapsed}):null;
-  document.title=view?`${view.pnl} · ${view.symbol} · Pivot`:'Pivot · Socrates';
+  document.title=view?`${view.pnl} · ${view.symbol} · Pivot`:'Pivot';
+  renderOverview();
 }
 async function refreshLive() {
   if(liveFetching)return;liveFetching=true;
@@ -332,9 +334,12 @@ function render() {
   document.querySelector('.release-badge').dataset.state=release.tone;
   const stale=age(s.account_at,now)>60 || !!s.account_error;
   $('balance').textContent=money(s.account?.equity);
-  $('account-mode').textContent=s.account ? `${s.account.mode} account · Live money ${s.live_enabled?'On':'Off'}` : '';
+  $('account-mode').textContent=s.account ? `${s.account.mode} account` : '';
   const change=Number(s.account?.equity)-Number(s.account?.last_equity);
-  $('day-change').textContent=s.account ? `${change>=0?'+':''}${money(change)} since previous close` : 'Waiting for account data';
+  const last=Number(s.account?.last_equity);
+  const pct=Number.isFinite(change)&&Number.isFinite(last)&&last?change/last*100:null;
+  $('day-change').textContent=s.account ? `${change>=0?'+':''}${money(change)} today${pct===null?'':` · ${pct>=0?'+':''}${pct.toFixed(2)}%`}` : 'Waiting for account data';
+  $('day-change').dataset.tone=!s.account||!Number.isFinite(change)?'flat':change>0.004?'up':change<-0.004?'down':'flat';
   $('cash').textContent=`Cash ${money(s.account?.cash)}`;
   $('buying-power').textContent=`Buying power ${money(s.account?.buying_power)}`;
   $('account-updated').textContent=ago(s.account_at,now);
@@ -421,11 +426,22 @@ function render() {
   $('journal').innerHTML=s.events.length?s.events.map(e=>`<p><b>${esc(e.kind.replaceAll('_',' '))}</b> · ${esc(new Date(e.at).toLocaleString())}${e.detail?.reason?`<br>${esc(e.detail.reason)}`:''}</p>`).join(''):'<p class="muted">No saved changes yet.</p>';
   $('trade-results').innerHTML=(s.trade_results || []).length?s.trade_results.map(t=>`<p><b>${esc(t.label || `${t.symbol} · ${t.direction || 'Trade'}`)}</b>${t.completed_at?` · ${esc(new Date(t.completed_at).toLocaleString())}`:''}<br>${t.status==='verified_gross'?`Gross result ${money(t.gross_pnl)} · ${esc(t.quantity)} shares. Fees are not included; net profit is not verified.`:'Result unverified: complete broker fill evidence is unavailable.'}</p>`).join(''):'<p class="muted">No completed trades recorded. Trading profit has not been established.</p>';
   formChanged();
+  renderOverview();
+}
+let overviewRendered='';
+function renderOverview() {
+  const position=$('overview-position-body'),performance=$('overview-performance-body');
+  if(!position||!performance)return;
+  const html=positionMarkup(positionView(snapshot,liveView?.live_trade))+'\n'+performanceMarkup(performanceView(snapshot));
+  if(html===overviewRendered)return;
+  position.innerHTML=positionMarkup(positionView(snapshot,liveView?.live_trade));
+  performance.innerHTML=performanceMarkup(performanceView(snapshot));
+  overviewRendered=html;
 }
 async function refresh() {
   if(fetching||saving||toggling||strategySaving)return; fetching=true; const version=generation;
   try {const response=await fetch(new URL('snapshot',api),{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!response.ok)throw Error(); const next=await response.json(); if(version===generation&&!saving&&!toggling&&!strategySaving){acceptSnapshot(next);familyConnectionUnavailable=false;reconcileLive(next);reconcileStrategies(next);render();refreshChart();}}
-  catch { if(version!==generation||saving||toggling||strategySaving)return; familyConnectionUnavailable=true;renderStrategyFamilies();if(snapshot)renderStrategyControls();renderReadinessUnavailable();chartData=null;scheduleChartRender(); $('status-title').textContent='App connection unavailable';$('status-text').textContent='Displayed information may be outdated. Reconnecting…';$('save-size').disabled=true;$('live-status').disabled=true;$('live-status').innerHTML='Live money <strong>Unknown</strong>';$('installed-version').textContent='Version check unavailable';$('deployment-status').textContent='Connection lost · reconnecting to verify the installed version.';document.querySelector('.release-badge').dataset.state='unknown';if($('logging-status')){$('logging-status').textContent='Unverified';$('logging-status').className='wait';$('logging-detail').textContent='Connection lost. Reconnecting to verify that checks are being saved.';} }
+  catch { if(version!==generation||saving||toggling||strategySaving)return; familyConnectionUnavailable=true;renderStrategyFamilies();if(snapshot)renderStrategyControls();renderReadinessUnavailable();chartData=null;scheduleChartRender(); $('status-title').textContent='App connection unavailable';$('status-text').textContent='Displayed information may be outdated. Reconnecting…';$('save-size').disabled=true;$('live-status').disabled=true;$('live-status').innerHTML='Live money <strong>Unknown</strong>';$('installed-version').textContent='Version check unavailable';$('deployment-status').textContent='Connection lost · reconnecting to verify the installed version.';document.querySelector('.release-badge').dataset.state='unknown';if($('logging-status')){$('logging-status').textContent='Unverified';$('logging-status').className='wait';$('logging-detail').textContent='Connection lost. Reconnecting to verify that checks are being saved.';}if($('day-change'))$('day-change').textContent='Displayed amounts may be outdated. Reconnecting…'; }
   finally{fetching=false;if(version!==generation&&!saving&&!toggling&&!strategySaving)refresh();}
 }
 async function changeLive(enabled) {
@@ -526,6 +542,11 @@ $('settings-form').addEventListener('submit',async event=>{
   finally{saving=false;render();}
 });
 for(const id of ['chart-1h','chart-4h'])$(id).addEventListener('click',()=>{chartTimeframe=$(id).dataset.timeframe||'60';scheduleChartRender();});
+$('app-details')?.addEventListener?.('toggle',()=>{
+  const summary=$('app-details').querySelector?.('summary');
+  if(summary)summary.textContent=$('app-details').open?'Hide details':'Show details';
+  if($('app-details').open)scheduleChartRender();
+});
 if(typeof window!=='undefined')window.addEventListener('resize',scheduleChartRender);
 refresh();setInterval(refresh,10000);
 setInterval(liveTick,1000);

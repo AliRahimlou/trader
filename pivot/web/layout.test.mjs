@@ -65,6 +65,18 @@ test('crypto sections stay in the page but out of the Socrates view, grayed when
   assert.match(html,/<option value="range_reversal">Crypto \(paused\)<\/option>/);
 });
 
+test('the default screen is the three owner cards, with engineering panels inside collapsed details',()=>{
+  assert.match(html,/<details id="app-details" class="app-details">/);
+  assert.doesNotMatch(html,/<details id="app-details"[^>]*\sopen/);
+  assert.match(html,/<summary>Show details<\/summary>/);
+  for(const id of ['overview-balance','overview-position','overview-performance','live-status'])
+    assert.ok(html.indexOf(`id="${id}"`)<html.indexOf('id="app-details"'),`${id} is on the default screen`);
+  for(const id of ['strategy-view','socrates-readiness','look-left','breakout-card','strategy-controls','socrates-rules'])
+    assert.ok(html.indexOf(`id="${id}"`)>html.indexOf('id="app-details"'),`${id} sits inside details`);
+  assert.match(html,/In cash — no open trade/);
+  assert.ok(html.indexOf('id="live-dialog"')<html.indexOf('id="app-details"'),'the Live confirmation dialog stays available');
+});
+
 test('page copy follows the 4.5 rules and names buttons by what they do',()=>{
   const text=html.replace(/<[^>]+>/g,' ');
   for(const stale of [/15-minute reaction/i,/180 minutes/i,/180-minute/i,/five of seven/i,/5 of 7/,/last at most 15 minutes/i])assert.doesNotMatch(text,stale);

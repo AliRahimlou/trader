@@ -6,6 +6,7 @@ import {readinessView,readinessAction,readinessMarkup,readinessItemsMarkup,readi
 import * as model from './model.mjs';
 import * as families from './strategy-families.mjs';
 import * as readiness from './readiness.mjs';
+import * as overview from './overview.mjs';
 
 const now=Date.parse('2026-09-22T15:00:00Z'),at=new Date(now-5000).toISOString();
 const item=(id,status='ok',detail='Fine.')=>({id,label:id.replaceAll('_',' '),status,detail});
@@ -174,7 +175,7 @@ function harness(state) {
     bindStrategyView:(document,options)=>families.bindStrategyView(document,{...options,storage:()=>null}),
     location:{hostname:'example.test',port:''},AbortSignal:{timeout:()=>({})},setInterval(){},
     document:{baseURI:'https://example.test/pivot/',getElementById:element,querySelector:()=>({dataset:{}})},
-    fetch:(url,options)=>new Promise((resolve,reject)=>calls.push({url:String(url),options,resolve,reject}))});
+    fetch:(url,options)=>new Promise((resolve,reject)=>calls.push({url:String(url),options,resolve,reject})),...overview});
   vm.runInContext(source+`\nrenderStrategyFamilies=()=>{};acceptSnapshot(${JSON.stringify(state)});
     globalThis.app={renderReadiness,renderStrategyControls,state:()=>({snapshot})};`,context);
   return {app:context.app,element,calls,click:(action)=>element('readiness-content').listeners.click({target:{dataset:{action}}})};
