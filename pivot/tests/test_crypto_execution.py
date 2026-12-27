@@ -24,6 +24,7 @@ def crypto_engine_enabled(monkeypatch):
     4.5.1 pauses crypto by default; test_crypto_pause.py covers the paused release.
     """
     monkeypatch.setenv('PIVOT_CRYPTO_PAUSED', '0')
+    monkeypatch.setenv('PIVOT_CRYPTO_MODE', 'live')
 
 
 D = Decimal
@@ -136,6 +137,7 @@ class FakeBroker:
 def engine(tmp_path, monkeypatch):
     # Importing modules receive this fixture without this module's autouse one.
     monkeypatch.setenv('PIVOT_CRYPTO_PAUSED', '0')
+    monkeypatch.setenv('PIVOT_CRYPTO_MODE', 'live')
     main = Store(tmp_path/'state.sqlite3')
     crypto = CryptoStore(main.path)
     portfolio = Portfolio(main)

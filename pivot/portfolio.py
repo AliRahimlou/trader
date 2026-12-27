@@ -14,7 +14,7 @@ import os
 import re
 import stat
 
-from . import feature_flags
+from . import capital, feature_flags
 from .broker import PROXY_SYMBOLS
 from .sizing import decimal
 from .crypto_markets import ALIASES
@@ -70,6 +70,7 @@ class Portfolio:
     def family_enabled(self, family):
         try:
             # A release pause outranks the saved crypto permission; the saved row is left unchanged.
+            # Live crypto orders also require PIVOT_CRYPTO_MODE=live; shadow mode never enables them.
             if family == 'range_reversal' and self.crypto_paused() is not False:
                 return False
             return self.enabled_predicate(family) is True
@@ -165,6 +166,19 @@ class Portfolio:
         except Exception:
             raise PortfolioBlocked('Current shared buying power could not be verified') from None
         return str(max(Decimal('0'), power - reserved))
+
+    def engine_available(self, family, account_ref, broker_buying_power, equity=None):
+        """Shared cash after reservations, then the engine's capital-mode budget."""
+        shared = decimal(self.available(account_ref, broker_buying_power))
+        if not capital.family_may_enter(family):
+            return '0'
+        if equity is None:
+            return str(shared)
+        cap = capital.engine_budget(family, equity)
+        return str(max(Decimal('0'), min(shared, cap)))
+
+    def capital_snapshot(self, now=None):
+        return capital.describe(now)
 
     @staticmethod
     def _owned_quantity(trade):

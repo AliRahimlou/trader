@@ -20,6 +20,7 @@ def crypto_engine_enabled(monkeypatch):
     4.5.1 pauses crypto by default; test_crypto_pause.py covers the paused release.
     """
     monkeypatch.setenv('PIVOT_CRYPTO_PAUSED', '0')
+    monkeypatch.setenv('PIVOT_CRYPTO_MODE', 'live')
 
 
 NOW = datetime(2026, 9, 19, 12, 20, 5, tzinfo=timezone.utc)
@@ -330,8 +331,9 @@ def current_crypto_signal(at):
 
 
 @pytest.mark.parametrize('first',['stock','crypto'])
-def test_actual_stock_and_crypto_engines_share_cash_and_keep_independent_protection(tmp_path,first):
+def test_actual_stock_and_crypto_engines_share_cash_and_keep_independent_protection(tmp_path,first,monkeypatch):
     from pivot.tests.test_execution import ready
+    monkeypatch.setenv('PIVOT_CAPITAL_MODE', 'budget_split')
     stock,crypto,venue,main,store,portfolio=shared_engines(tmp_path)
     actions={'stock':lambda:stock.tick(ready(venue.at)),
              'crypto':lambda:crypto.tick({'BTC/USD':current_crypto_signal(venue.at)})}
@@ -365,8 +367,9 @@ def test_actual_stock_and_crypto_engines_share_cash_and_keep_independent_protect
 
 
 @pytest.mark.parametrize('first',['stock','crypto'])
-def test_actual_engines_reject_manual_exposure_in_shared_account(tmp_path,first):
+def test_actual_engines_reject_manual_exposure_in_shared_account(tmp_path,first,monkeypatch):
     from pivot.tests.test_execution import ready
+    monkeypatch.setenv('PIVOT_CAPITAL_MODE', 'budget_split')
     stock,crypto,venue,main,store,_=shared_engines(tmp_path)
     venue.holdings['MANUAL']=Decimal('1')
     actions={'stock':lambda:stock.tick(ready(venue.at)),

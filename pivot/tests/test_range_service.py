@@ -15,6 +15,7 @@ def crypto_engine_enabled(monkeypatch):
     4.5.1 pauses crypto by default; test_crypto_pause.py covers the paused release.
     """
     monkeypatch.setenv('PIVOT_CRYPTO_PAUSED', '0')
+    monkeypatch.setenv('PIVOT_CRYPTO_MODE', 'live')
 
 
 def test_snapshot_observer_failure_keeps_account_and_permission_available(tmp_path):
@@ -60,8 +61,8 @@ def test_optional_observer_startup_failure_cannot_abort_core_workers(tmp_path, m
     def broken(_): raise RuntimeError('SECRET startup failure')
     app.range_watch = SimpleNamespace(start=broken, thread=None)
     app.start()
-    # Without a broker: the account reader and the health monitor (5.0 schedules no data loop).
-    assert len(app.threads) == 2 and all(thread.started for thread in app.threads)
+    # Without a broker: the account reader, the health monitor, and the shadow lane.
+    assert len(app.threads) == 3 and all(thread.started for thread in app.threads)
     result = app.snapshot()
     assert 'could not be started' in result['strategy_families']['range_reversal']['detail']
     assert 'SECRET' not in str(result)

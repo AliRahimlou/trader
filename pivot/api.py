@@ -189,7 +189,8 @@ def create_app(service, background=True, hosting=None, deployment_lock=None, dep
             route_path = request.scope['path']
             if hosting.url_prefix and route_path.startswith(hosting.url_prefix + '/'):
                 route_path = route_path[len(hosting.url_prefix):]
-            if origin not in allowed or request.headers.get('x-pivot-intent') != ('live-control' if route_path == '/api/live' else 'settings'):
+            webhook = route_path == '/api/webhooks/tradingview' and request.method == 'POST'
+            if not webhook and (origin not in allowed or request.headers.get('x-pivot-intent') != ('live-control' if route_path == '/api/live' else 'settings')):
                 return JSONResponse({'detail': 'Use the app from its configured address to change settings'}, status_code=403)
         response = await call_next(request)
         response.headers['Cache-Control'] = 'no-store'
@@ -256,6 +257,41 @@ def create_app(service, background=True, hosting=None, deployment_lock=None, dep
     @app.get('/api/deployment-readiness')
     def readiness():
         return deployment_readiness(service.executor, service.store, hosting.revision)
+
+    @app.get('/api/shadow')
+    def shadow_view(limit: int = 50):
+        # Read-only forward-test lane. Never submits orders.
+        view = getattr(service, 'shadow_snapshot', None)
+        if view is None:
+            return JSONResponse({'detail': 'The shadow lane is not available in this runtime'}, status_code=503)
+        try:
+            return {**view(limit), 'server_at': datetime.now(timezone.utc).isoformat()}
+        except ValueError as exc:
+            raise HTTPException(422, detail=str(exc)) from None
+
+    @app.post('/api/webhooks/tradingview')
+    async def tradingview_webhook(request: Request):
+        from .shadow import MAX_WEBHOOK_BYTES, authenticate_webhook, webhook_configured
+        raw = await request.body()
+        if len(raw) > MAX_WEBHOOK_BYTES:
+            raise HTTPException(413, detail='Webhook payload is too large')
+        if not webhook_configured():
+            raise HTTPException(503, detail='TradingView webhook is not configured')
+        ok, reason = authenticate_webhook(request.headers, raw, dict(request.query_params))
+        if not ok:
+            raise HTTPException(401, detail='Webhook authentication failed')
+        try:
+            payload = json.loads(raw.decode() or '{}')
+        except (ValueError, UnicodeDecodeError):
+            raise HTTPException(422, detail='Webhook payload must be JSON') from None
+        lane = getattr(service, 'shadow', None)
+        if lane is None:
+            raise HTTPException(503, detail='The shadow lane is not available in this runtime')
+        try:
+            result = await run_in_threadpool(lane.ingest_webhook, payload)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise HTTPException(422, detail=str(exc)) from None
+        return {'accepted': True, 'lane': 'shadow', 'live_orders': False, 'auth': reason, 'result': result}
 
     @app.get('/api/breakout')
     def breakout_view():

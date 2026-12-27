@@ -213,7 +213,9 @@ class CryptoRangeExecutor:
         self.entry_preflights_remaining = 0
         # Release pause (Socrates-only focus), read at call time: no new entry is
         # planned or sent; saved permissions and existing-trade management are unchanged.
-        self.paused = lambda: feature_flags.crypto_paused() is not False
+        # Live orders stay off unless crypto is explicitly unpaused AND mode=live.
+        # Shadow/paper is the default; saved permissions and the Live switch are untouched.
+        self.paused = lambda: feature_flags.crypto_live_orders_allowed() is not True
 
     def enabled(self):
         if self.paused():
@@ -408,6 +410,7 @@ class CryptoRangeExecutor:
                     # may build a new authorized plan inside the same original
                     # signal deadline; it never revives the expired payload.
                     retired_unsent.add(trade['symbol'])
+            self._guardrail_exits()
             if self.paused():
                 # Management above ran exactly as when crypto is Off. No entry is
                 # prepared, replanned or checked, and with no active trade this
@@ -478,6 +481,9 @@ class CryptoRangeExecutor:
             raise CryptoWaiting(feature_flags.CRYPTO_PAUSED_MESSAGE)
         if not self.enabled() or self.store.incidents():
             raise CryptoWaiting('Crypto new entries are off or paused')
+        from . import capital
+        if not capital.family_may_enter('range_reversal', self.now()):
+            raise CryptoWaiting('Crypto entries wait: Same-Day Breakout owns the 10:30-15:55 ET window')
         event, expiry = checked_signal(analysis, symbol, self.now())
         if event['direction'] != 'long':
             raise CryptoWaiting('A short setup is present. Alpaca crypto cannot open short positions; no buy is substituted.')
@@ -524,6 +530,11 @@ class CryptoRangeExecutor:
             raise CryptoWaiting('Crypto spread is too wide for the current entry')
         if ask > entry * (1 + MAX_ENTRY_DRIFT):
             raise CryptoWaiting('Crypto price moved beyond the confirmed entry or its stop/target')
+        from . import guardrails
+        ok, slip = guardrails.check_entry_slippage(quote, entry, 'buy')
+        if not ok:
+            raise CryptoWaiting('Skipped: live quote drift exceeds the max-slippage cap ('
+                                + slip.get('drift', slip.get('reason', 'quote')) + ')')
         # Price the immediate limit slightly above the observed ask, capped at
         # the confirmed entry drift. It still fills at the best available ask,
         # but a one-tick uptick between preflight and submission no longer
@@ -546,7 +557,12 @@ class CryptoRangeExecutor:
                 f'the stop is {percent(actual)}% below entry and a 2R setup needs at least '
                 + (f'{percent(implied)}%' if implied is not None else 'an unattainable distance') + ' at this ratio')
         amount = number(control['target_dollars'])
-        if number(self.portfolio.available(account['account_ref'], account.get('non_marginable_buying_power'))) < amount:
+        buying_power = account.get('non_marginable_buying_power')
+        available = (self.portfolio.engine_available('range_reversal', account['account_ref'], buying_power,
+                                                     account.get('equity') or buying_power)
+                     if hasattr(self.portfolio, 'engine_available')
+                     else self.portfolio.available(account['account_ref'], buying_power))
+        if number(available) < amount:
             raise CryptoWaiting('Waiting for enough unreserved cash for the complete crypto purchase amount')
         qty = rounded(amount / limit, step)
         if qty < minimum or qty * limit < amount * Decimal('.99') or qty * limit > amount:
@@ -1006,6 +1022,28 @@ class CryptoRangeExecutor:
             self._exit(trade)
         elif order['status'] not in WORKING:
             raise CryptoWaiting('Waiting for confirmed broker crypto stop protection')
+
+    def _guardrail_exits(self):
+        """Flatten live crypto for the equity handoff or optional Live-off close."""
+        from . import capital, guardrails
+        now = self.now()
+        close_live_off = False
+        try:
+            main = self.main_store.control()
+            close_live_off = guardrails.close_on_live_off() and main.get('enabled') is not True
+        except Exception:
+            close_live_off = False
+        handoff = capital.crypto_must_flatten(now)
+        if not handoff and not close_live_off:
+            return
+        reason = 'time_share_handoff' if handoff else 'live_off_flatten'
+        for trade in self.store.active_trades():
+            if trade.get('stage') in ('open', 'entering'):
+                self._start_exit(trade, reason)
+                try:
+                    self._manage(trade)
+                except (CryptoWaiting, FeedError, ValueError, ConcurrentChange):
+                    pass
 
     def _start_exit(self, trade, reason):
         if not trade.get('exit_pending'):
