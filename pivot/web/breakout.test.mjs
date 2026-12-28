@@ -51,6 +51,25 @@ test('missing data renders a waiting card, never throws',()=>{
   assert.match(html,/No position/);assert.match(html,/Levels appear after/);assert.match(html,/— of \$1,000/);
 });
 
+test('an active broker outage shows the retry banner and the failure time',()=>{
+  const html=breakoutMarkup(payload({phase:'market_closed',
+    message:'Broker unavailable; retrying. No orders are sent without fresh broker state.',
+    last_error:'alpaca: connection unavailable',
+    last_broker_read_failure_at:'2026-12-28T21:01:05+00:00'}));
+  assert.match(html,/Broker unavailable; retrying/);
+  assert.match(html,/Last broker read failure 4:01 PM ET/);
+});
+
+test('a recovered broker blip stays visible without the outage banner',()=>{
+  const html=breakoutMarkup(payload({phase:'market_closed',live:true,
+    message:'No open trade. Waiting for the next decision time.',
+    last_error:null,last_broker_read_failure_at:'2026-12-28T21:01:05+00:00'}));
+  assert.doesNotMatch(html,/Broker unavailable/);
+  assert.match(html,/No open trade. Waiting for the next decision time/);
+  assert.match(html,/Last broker read failure 4:01 PM ET/);
+  assert.equal(breakoutView(payload()).lastBrokerFailure,null);
+});
+
 test('the card is on the page and wired to the snapshot',async()=>{
   const html=await readFile(new URL('./index.html',import.meta.url),'utf8');
   const app=await readFile(new URL('./app.js',import.meta.url),'utf8');
