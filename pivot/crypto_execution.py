@@ -21,16 +21,16 @@ from .models import timestamp
 from .policy import POLICY_VERSION as MAIN_POLICY_VERSION
 from .range_reversal import OPENING_BARS_MINIMUM, OPENING_SLOTS, RULE_VERSION
 
-POLICY_VERSION = 'range-spot-execution-v2'
+POLICY_VERSION = 'range-spot-execution-v3-best-market'
 POLICY = {'version': POLICY_VERSION, 'summary': [
     f'The first range is New York midnight plus four elapsed hours: the high and low of the native five-minute candles available among its {OPENING_SLOTS} slots, at least {OPENING_BARS_MINIMUM} of them. This is an explicit app convention.',
     'Missing five-minute candles are tolerated. A missing later slot has no close, so it cannot start or confirm an excursion, and a slot missing inside an excursion retires it; the newest expected candle must still be present (90-second publication allowance) for a signal to be current. Prices are never filled in.',
     'Buy after a completed close below the range followed by a later close strictly inside. Use the first outside candle low as stop and the signal close plus twice that distance as target.',
     'Alpaca spot supports long entries and sells of owned crypto only. Upper-range short setups cannot open positions here.',
     'Bitcoin is demonstrated in the recording. Other selected markets are optional adaptations, not creator-validated results.',
-    'A maximum of two crypto positions may be active, with at most one per selected market. This execution capacity bounds broker workload; it is not a signal rule. Each fresh entry targets the saved dollars, never above that amount; partial fills can be smaller.',
+    'Only one crypto position may be active at a time, across all selected markets. Each fresh entry targets the saved dollars, never above that amount; partial fills can be smaller.',
     'Each strategy has its own allowance of two entry attempts per New York session (the shared ledger reserves them; a Socrates attempt no longer consumes a crypto attempt). A submitted or rejected entry consumes one; a plan retired before its broker call does not.',
-    'At most one eligible new crypto entry receives broker checks per worker cycle, rotating across selected markets. Existing positions keep their exit checks and signal deadlines are not extended.',
+    'When several selected markets have a setup at the same time, the one with the highest net reward to net risk after fees is checked first; if it fails a live check, the next best is tried on the next cycle. For up to 30 seconds after a setup confirms, the entry waits for the other selected markets to finish the same five-minute candle so they can be compared. At most one eligible new crypto entry receives broker checks per worker cycle. Existing positions keep their exit checks and signal deadlines are not extended.',
     'Use immediate limit entries, no more than 0.1% above the confirmation price, current bid/ask, and shared account cash. The net reward after both taker fees (target versus the limit price) must be positive and at least the net risk after both fees and the execution allowance (limit price versus stop); otherwise the rule-valid setup is skipped and the computed percentages and the implied minimum stop distance are recorded.',
     'Published tier-one taker fees are 0.25% per side; buy fees reduce acquired crypto. Exits sell net owned quantity, so dollar proceeds change with price and fees.',
     'A broker stop-limit has a limit 1% below the stop. It may remain unfilled through a gap. The worker checks targets and cancellation-safe market fallback every 10 seconds while connected; neither fill price nor profit is guaranteed.',
@@ -48,7 +48,8 @@ HUNDRED = Decimal('100')
 MAX_ENTRY_DRIFT = Decimal('.001')
 IOC_LIMIT_BUFFER = Decimal('.0003')  # An immediate limit fills at the best ask; this only absorbs one-tick upticks.
 MAX_SPREAD = Decimal('.005')
-MAX_ACTIVE_CRYPTO_TRADES = 2
+MAX_ACTIVE_CRYPTO_TRADES = 1  # Owner decision: hold only the best market, never several at once.
+PEER_WAIT_SECONDS = 30  # Observers poll separately; compare markets on the same candle, within the 90-second signal life.
 ORDER_NOT_FOUND_CONFIRM_SECONDS = 60
 IOC_SETTLE_GRACE_SECONDS = 5  # An immediate-or-cancel order can still report pending_new/accepted in the POST response.
 MAX_EXIT_CHILD_NOTIONAL = Decimal('190000')  # Buffer below Alpaca's published $200k per-order cap.
@@ -209,7 +210,8 @@ class CryptoRangeExecutor:
         self.message, self.last_at = 'Crypto live trading is off.', None
         self.market_messages = {}
         self.decision_error = None
-        self.last_preflight_symbol = None
+        self.event_checks = {}  # {(symbol, event_id): broker checks used} for current setups only
+        self.peer_bars = {}     # {symbol: latest completed candle} for the selected markets
         self.entry_preflights_remaining = 0
         # Release pause (Socrates-only focus), read at call time: no new entry is
         # planned or sent; saved permissions and existing-trade management are unchanged.
@@ -430,11 +432,7 @@ class CryptoRangeExecutor:
                 for symbol in self.store.control()['symbols']:
                     decisions.setdefault(symbol, ('incident_paused', self.message, self.now()))
                 return
-            symbols = self.store.control()['symbols']
-            if self.last_preflight_symbol in symbols:
-                start = symbols.index(self.last_preflight_symbol) + 1
-                symbols = symbols[start:] + symbols[:start]
-            for symbol in symbols:
+            for symbol in self._ranked(self.store.control()['symbols'], analyses or {}):
                 if symbol in retired_unsent or self.store.active_trade(symbol):
                     continue
                 checked_at = self.now()
@@ -458,6 +456,33 @@ class CryptoRangeExecutor:
                 self._record_decisions(analyses, decisions)
                 self.last_at = iso(self.now())
                 self.tick_lock.release()
+
+    def _ranked(self, symbols, analyses):
+        """Selected markets, best current setup first; markets without one keep their order at the end.
+
+        Best is the highest net reward to net risk after both fees. A setup that
+        already used a broker check goes behind those that have not, so a market
+        that cannot be bought right now never starves the next best one.
+        """
+        scores, bars = {}, {}
+        for symbol in symbols:
+            analysis = analyses.get(symbol) or {}
+            try:
+                bars[symbol] = timestamp(analysis['latest_bar_at'])
+            except (KeyError, TypeError, ValueError):
+                bars[symbol] = None
+            try:
+                event, _ = checked_signal(analysis, symbol, self.now())
+            except CryptoWaiting:
+                continue
+            if event['direction'] == 'long':
+                win, loss = net_expectancy(*(number(event[k]) for k in ('entry', 'stop', 'target')))
+                scores[symbol] = ((symbol, event['event_id']), win / loss)
+        self.peer_bars = bars
+        current = {key for key, _ in scores.values()}
+        self.event_checks = {key: used for key, used in self.event_checks.items() if key in current}
+        return sorted(symbols, key=lambda s: (0, self.event_checks.get(scores[s][0], 0), -scores[s][1])
+                      if s in scores else (1, 0, 0))
 
     @staticmethod
     def _account_ready(account):
@@ -494,12 +519,17 @@ class CryptoRangeExecutor:
         # before any broker read. Uncertain/pending lifecycles occupy capacity;
         # their management above is never limited by this new-entry budget.
         if len(self.store.active_trades()) >= MAX_ACTIVE_CRYPTO_TRADES:
-            raise CryptoWaiting('Crypto execution capacity is full (two active positions); waiting for an existing position to finish.')
+            raise CryptoWaiting('Crypto holds one position at a time; waiting for the open position to finish.')
+        confirmed = timestamp(event['confirmation_at'])
+        behind = [peer for peer, at in self.peer_bars.items() if peer != symbol and (at is None or at < confirmed)]
+        if behind and (self.now() - confirmed).total_seconds() < PEER_WAIT_SECONDS:
+            raise CryptoWaiting('Comparing markets: waiting briefly for the same candle from ' + ', '.join(behind) + '.')
         self.main_store.assert_session_entry_available(self.now(), family='range_reversal')
         if self.entry_preflights_remaining <= 0:
             raise CryptoWaiting('Waiting for next broker-check slot; the original signal deadline still applies.')
         self.entry_preflights_remaining -= 1
-        self.last_preflight_symbol = symbol
+        key = (symbol, event['event_id'])
+        self.event_checks[key] = self.event_checks.get(key, 0) + 1
         authorization = self._authorization()
         control = authorization['crypto']
         account = self.broker.account()
