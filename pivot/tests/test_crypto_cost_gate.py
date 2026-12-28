@@ -1,4 +1,4 @@
-"""Net-expectancy cost gate and the gap-tolerant range contract (range-spot-execution-v2).
+"""Net-expectancy cost gate and the gap-tolerant range contract (since range-spot-execution-v2).
 
 Realistic Bitcoin scale, fake broker, no network. The 7% stop geometry in
 test_crypto_execution passes any cost gate; these fixtures use stop distances
@@ -156,7 +156,7 @@ def test_missing_opening_candle_in_native_bars_still_produces_an_executable_sign
 
 
 def test_policy_text_describes_the_v2_rules():
-    assert POLICY_VERSION == POLICY['version'] == 'range-spot-execution-v2'
+    assert POLICY_VERSION == POLICY['version'] == 'range-spot-execution-v3-best-market'
     text = ' '.join(POLICY['summary'])
     assert 'at least 44' in text and 'Missing five-minute candles are tolerated' in text
     assert 'net reward after both taker fees' in text and 'at least the net risk' in text

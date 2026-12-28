@@ -1,5 +1,7 @@
 # Pivot · Same-Day Breakout
 
+**Version 5.1.2: crypto buys only the best market.** One crypto position at a time. When several selected markets have a setup, the one with the best reward to risk after fees is bought. The crypto rules need one new review in the app. See the [5.1.2 release note](docs/production-v5.1.2.md).
+
 **Version 5.1.1: crypto and stocks can share the account safely.** A crypto trade held overnight no longer blocks the stock engine for the whole day, the paper lane now records crypto setups, one late closing bar no longer costs a trading day, and the live card follows the current engine. No trading rule, size or permission changes. See the [5.1.1 release note](docs/production-v5.1.1.md).
 
 **Version 5.1.0: Same-Day Breakout remains the live equity engine. Alpaca spot crypto (BTC/USD, ETH/USD) runs beside it in shadow/paper mode by default, with time-share or budget-split capital coordination, a forward-test lane, max-slippage and optional close-on-stop guardrails, and TradingView alerts that can only enter the shadow lane.** See the [5.1.0 release note](docs/production-v5.1.0.md). Live crypto orders stay off unless explicitly unpaused with `PIVOT_CRYPTO_MODE=live`. The saved Live money switch is never flipped by this upgrade.

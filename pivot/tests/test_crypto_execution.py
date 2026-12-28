@@ -367,7 +367,9 @@ def test_foreign_order_blocks_entry(engine):
     tick(e); assert not b.sent
 
 
-def test_two_symbols_can_hold_separate_protected_positions(engine):
+def test_two_symbols_can_hold_separate_protected_positions(engine, monkeypatch):
+    """Lifecycles stay independent per symbol, although entries now allow only one position at a time."""
+    monkeypatch.setattr('pivot.crypto_execution.MAX_ACTIVE_CRYPTO_TRADES', 2)
     e, b, store, _, _ = engine
     store.configure({'symbols': ['BTC/USD', 'ETH/USD']})
     e.tick({s: signal(s) for s in ['BTC/USD', 'ETH/USD']})
