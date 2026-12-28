@@ -685,6 +685,66 @@ def test_broker_outage_keeps_worker_healthy_and_sends_nothing(rig):
     assert not rig.broker.sent and rig.engine.last_error
 
 
+def test_broker_read_failure_records_time_and_clears_after_the_next_success(rig):
+    """A post-close blip must not leave the outage banner up after later reads succeed."""
+    from pivot.breakout_engine import BROKER_UNAVAILABLE_MESSAGE, NO_OPEN_TRADE_MESSAGE
+
+    rig.at(9, 45)
+    failed_at = et(16, 1, 5)
+    rig.broker.at = failed_at
+    rig.broker.fail_reads = True
+    rig.engine.tick()
+    assert rig.engine.message == BROKER_UNAVAILABLE_MESSAGE
+    assert rig.engine.last_error
+    assert rig.engine.last_broker_read_failure_at == failed_at.isoformat()
+    failed = rig.engine.snapshot()
+    assert failed['message'] == BROKER_UNAVAILABLE_MESSAGE
+    assert failed['last_error'] == rig.engine.last_error
+    assert failed['last_broker_read_failure_at'] == failed_at.isoformat()
+    assert not rig.broker.sent
+
+    recovered_at = et(16, 2, 10)
+    rig.broker.at = recovered_at
+    rig.broker.fail_reads = False
+    rig.engine.tick()
+    assert rig.engine.message == NO_OPEN_TRADE_MESSAGE
+    assert 'Broker unavailable' not in rig.engine.message
+    assert rig.engine.last_error is None
+    assert rig.engine.last_broker_read_failure_at == failed_at.isoformat()
+    recovered = rig.engine.snapshot()
+    assert recovered['message'] == NO_OPEN_TRADE_MESSAGE
+    assert recovered['last_error'] is None
+    assert recovered['last_broker_read_failure_at'] == failed_at.isoformat()
+    assert recovered['phase'] == 'market_closed'
+    assert not rig.broker.sent
+
+
+def test_broker_read_recovery_while_holding_clears_the_outage_banner(rig):
+    from pivot.breakout_engine import BROKER_UNAVAILABLE_MESSAGE
+
+    breakout_up(rig)
+    rig.at(10, 30, 5)
+    trade = rig.engine.bstore.active_trade()
+    assert trade['stage'] == 'holding'
+    sent_before = list(rig.broker.sent)
+
+    failed_at = et(10, 31)
+    rig.broker.at = failed_at
+    rig.broker.fail_reads = True
+    rig.engine.tick()
+    assert rig.engine.message == BROKER_UNAVAILABLE_MESSAGE
+    assert rig.engine.last_broker_read_failure_at == failed_at.isoformat()
+    assert rig.broker.sent == sent_before
+
+    rig.broker.fail_reads = False
+    rig.at(10, 31, 5)
+    assert 'Broker unavailable' not in rig.engine.message
+    assert rig.engine.last_error is None
+    assert rig.engine.last_broker_read_failure_at == failed_at.isoformat()
+    assert rig.engine.bstore.active_trade()['stage'] == 'holding'
+    assert rig.broker.sent == sent_before
+
+
 def test_snapshot_reports_levels_trades_goal_and_makes_no_broker_call(rig):
     breakout_up(rig)
     rig.at(10, 30, 5)
@@ -778,6 +838,24 @@ def test_yesterdays_trade_message_does_not_linger(rig):
     assert 'trade finished' in rig.engine.message
     rig.at(9, 45, day=DAY + timedelta(days=1))
     assert rig.engine.message == 'No open trade. Waiting for the next decision time.'
+
+
+def test_recovered_broker_failure_still_resets_on_the_next_day(rig):
+    from pivot.breakout_engine import NO_OPEN_TRADE_MESSAGE
+
+    rig.at(9, 45)
+    rig.broker.at = et(16, 1, 5)
+    rig.broker.fail_reads = True
+    rig.engine.tick()
+    rig.broker.fail_reads = False
+    rig.broker.at = et(16, 2, 10)
+    rig.engine.tick()
+    assert rig.engine.message == NO_OPEN_TRADE_MESSAGE
+    failed_at = rig.engine.last_broker_read_failure_at
+    rig.at(9, 45, day=DAY + timedelta(days=1))
+    assert rig.engine.message == NO_OPEN_TRADE_MESSAGE
+    assert rig.engine.last_error is None
+    assert rig.engine.last_broker_read_failure_at == failed_at
 
 
 def test_view_shows_the_next_bands_and_recent_trades(rig):

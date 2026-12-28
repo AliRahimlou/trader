@@ -64,6 +64,8 @@ START_EQUITY = Decimal('100.00')
 GOAL_DOLLARS = Decimal('1000.00')
 QUANTITY_PLACES = 9
 RECENT_TRADES = 10
+BROKER_UNAVAILABLE_MESSAGE = 'Broker unavailable; retrying. No orders are sent without fresh broker state.'
+NO_OPEN_TRADE_MESSAGE = 'No open trade. Waiting for the next decision time.'
 
 _journal = logging.getLogger('pivot.breakout.journal')
 
@@ -167,6 +169,7 @@ class BreakoutEngine:
         self.reads = None
         self.message = 'Starting: reconciling with the broker.'
         self.last_error = None
+        self.last_broker_read_failure_at = None
         self.last_tick_at = None
         self.blockers = []
         self.portfolio = None
@@ -273,10 +276,13 @@ class BreakoutEngine:
             reads = self._read_broker()
         except FeedError as exc:
             self.last_error = str(exc)
-            self.message = 'Broker unavailable; retrying. No orders are sent without fresh broker state.'
+            self.last_broker_read_failure_at = now.isoformat()
+            self.message = BROKER_UNAVAILABLE_MESSAGE
+            self._message_day = self._day(now)
             journal('broker_read_failed', error=str(exc))
             return
         self.last_error = None
+        self._clear_broker_unavailable_message()
         if not self.reconciled:
             self._startup(reads, now)
             self.reconciled = True
@@ -294,11 +300,21 @@ class BreakoutEngine:
             self.message = str(exc)
         self._note_phase(now)
 
+    def _clear_broker_unavailable_message(self):
+        """A successful broker read ends the outage banner. The last failure time stays for audit."""
+        if self.message != BROKER_UNAVAILABLE_MESSAGE:
+            return
+        trade = self.bstore.active_trade()
+        if trade is None:
+            self.message = NO_OPEN_TRADE_MESSAGE
+        else:
+            self.message = f'Managing the open {trade["symbol"]} trade.'
+
     def _settle_message(self, now):
         """A finished trade or a one-off wait is news for that day only, not a standing status."""
         day = self._day(now)
         if self._message_day is not None and self._message_day != day and self.bstore.active_trade() is None:
-            self.message = 'No open trade. Waiting for the next decision time.'
+            self.message = NO_OPEN_TRADE_MESSAGE
         self._message_day = day
 
     def _idle_throttled(self, active, now):
@@ -1162,7 +1178,8 @@ class BreakoutEngine:
             next_decision, next_levels = None, None
         finished = self.bstore.finished_trades()[-RECENT_TRADES:][::-1]
         return {'engine': ENGINE, 'policy': ENGINE_VERSION, 'phase': self.phase(now), 'live': self.live(),
-                'message': self.message, 'last_error': self.last_error, 'last_tick_at': self.last_tick_at,
+                'message': self.message, 'last_error': self.last_error,
+                'last_broker_read_failure_at': self.last_broker_read_failure_at, 'last_tick_at': self.last_tick_at,
                 'day': day, 'config': deepcopy(self.config),
                 'decision_times_et': [f'{signal.end_of(hm) // 100:02d}:{signal.end_of(hm) % 100:02d}' for hm in schedule_hms],
                 'next_decision_at': next_decision, 'next_levels': next_levels, 'levels': levels,

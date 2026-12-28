@@ -34,6 +34,7 @@ export function breakoutView(b) {
   const side=s=>s==='long'?'Long via TQQQ':s==='short'?'Short via SQQQ':'Flat';
   return {
     phase:PHASES[b.phase]||String(b.phase||'Checking'),live:b.live===true,message:b.message||b.last_error||'',
+    lastBrokerFailure:etTime(b.last_broker_read_failure_at),
     times:(b.decision_times_et||[]).join(' · '),next:etTime(b.next_decision_at),
     shorts:b.config?.shorts!==false,schedule:b.config?.schedule||'reference',
     levels:b.levels?{ub:fixed(latest.ub),lb:fixed(latest.lb),vwap:fixed(latest.vwap),close:fixed(latest.close),
@@ -57,6 +58,7 @@ export function breakoutMarkup(b) {
   return `<div class="section-heading"><h2 id="breakout-title">Same-Day Breakout</h2><span class="pill ${v.live?'green':'amber'}">${v.live?'Live':'Live off'} · ${esc(v.phase)}</span></div>
 <p class="help">QQQ 5-minute signal · TQQQ long${v.shorts?' / SQQQ short':''} · decisions ${esc(v.times||'—')}${v.next?` · next ${esc(v.next)}`:''} · flat by 3:55 PM ET.</p>
 ${v.message?`<p class="help" role="status">${esc(v.message)}</p>`:''}
+${v.lastBrokerFailure?`<p class="muted">Last broker read failure ${esc(v.lastBrokerFailure)}</p>`:''}
 <div class="breakout-goal"><div class="section-heading"><strong>${esc(v.goal.label)}</strong><span class="muted">${esc(v.goal.pctText)}</span></div>
 <div class="goal-bar" role="progressbar" aria-label="Progress toward $1,000" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${v.goal.pct.toFixed(1)}"><span style="width:${v.goal.pct.toFixed(1)}%"></span></div>
 <p class="muted">Trading P&amp;L since start ${esc(v.goal.trading)} · net deposits ${esc(v.goal.deposits)} · display only</p></div>
