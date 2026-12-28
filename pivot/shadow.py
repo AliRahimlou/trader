@@ -268,12 +268,15 @@ class ShadowLane:
             return results
         for symbol in SHADOW_SYMBOLS:
             analysis = analyses.get(symbol) or {}
-            event = analysis.get('event') if isinstance(analysis, dict) else None
+            event = analysis.get('current_event') if isinstance(analysis, dict) else None
             if not (isinstance(event, dict) and event.get('direction') == 'long' and analysis.get('signal_ready')):
                 continue
+            identity = 'shadow-' + str(event.get('event_id') or symbol)
+            if self.store.trade(identity):
+                continue  # One paper trade per setup: a finished one is never reopened or overwritten.
             trade = self.enter(strategy='range_reversal', symbol=symbol, expected=event.get('entry'),
                                stop=event.get('stop'), target=event.get('target'), source='crypto_shadow',
-                               identity='shadow-' + str(event.get('event_id') or symbol))
+                               identity=identity)
             results.append(trade)
         self.message = 'Crypto shadow lane watching BTC/USD and ETH/USD. No live crypto orders.'
         return results

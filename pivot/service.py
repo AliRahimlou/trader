@@ -716,7 +716,7 @@ class Service:
         result.update(settings=self.store.settings(), rulebook=rulebook(), events=self.store.events(),
                       trade_results=self.store.trade_results(),
                       execution_policy={**POLICY, 'summary': [
-                          'Same-Day Breakout (5.0) is the only engine that trades: QQQ 5-minute breakouts above or below the normal intraday range buy TQQQ (up) or SQQQ (down) with all buying power minus $0.05, sell when the move fades, and sell everything at 15:55 ET. Nothing is held overnight. Socrates and crypto no longer place orders.',
+                          'Same-Day Breakout (5.0) trades stocks: QQQ 5-minute breakouts above or below the normal intraday range buy TQQQ (up) or SQQQ (down) with all buying power minus $0.05, sell when the move fades, and sell everything at 15:55 ET. No stock is held overnight. Socrates no longer places orders. The separate 4H Range Reversal engine places crypto orders only when it is unpaused and set to live on the host.',
                           'Live money is the master entry switch for enabled strategies. Viewing another strategy does not stop entries or position management.',
                           'Each strategy uses its own saved purchase target. Turning a strategy off stops its new entries; existing positions continue their exits.',
                           'Each strategy has its own limit of two new entry attempts per New York session; rejected and uncertain submissions count, exits do not.',
@@ -732,17 +732,22 @@ class Service:
                                 'crypto_shadow': self.crypto_shadow}
         except Exception:
             result['shadow'] = {'lane': 'shadow', 'live_orders': False, 'status': 'unavailable'}
-        result.update(self.live_trade(result))
+        result.update(self.live_trade(result, breakout=result['breakout']))
         return result
 
-    def live_trade(self, state=None):
-        """The open Socrates trade as the owner watches it, plus the last finished one; read-only.
+    def live_trade(self, state=None, breakout=None):
+        """The open stock trade as the owner watches it, plus the last finished one; read-only.
+
+        The Same-Day Breakout trade comes first; an open Socrates trade from an
+        older release would still be shown.
 
         Uses only what the workers already hold: the durable trade record, the
         executor's latest management quote, and the account worker's positions,
         orders, clock and QQQ quote. No broker call is made here.
         """
-        from .live_trade import build_live_trade, build_last_trade
+        from .breakout_engine import STOP_FRACTION
+        from .live_trade import (build_breakout_trade, build_last_breakout_trade, build_last_trade, build_live_trade,
+                                 latest_trade)
         if state is None:
             with self.lock:
                 state = {key: deepcopy(self.state.get(key)) for key in ('positions', 'orders', 'clock', 'quote')}
@@ -754,7 +759,12 @@ class Service:
                                         positions=state.get('positions'), orders=state.get('orders'),
                                         clock=state.get('clock'), signal_quote=state.get('quote'),
                                         message=self.executor.message)
-            last = build_last_trade(self.store.latest_filled_trade())
+            if breakout is None and self.breakout is not None:
+                breakout = self.breakout_snapshot()
+            breakout = breakout or {}
+            live = build_breakout_trade(breakout, stop_fraction=STOP_FRACTION, clock=state.get('clock')) or live
+            last = latest_trade(build_last_breakout_trade(next(iter(breakout.get('recent_trades') or []), None)),
+                                build_last_trade(self.store.latest_filled_trade()))
         except Exception:
             logger.exception('Live trade view could not be built')
             return {'live_trade': None, 'last_trade': None,

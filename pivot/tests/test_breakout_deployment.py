@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -140,3 +141,29 @@ def test_health_ready_requires_the_breakout_worker(tmp_path):
         service.workers.begin(name)
         service.workers.finish(name)
     assert service.workers.snapshot()['ready'] is True
+
+
+def test_the_live_card_follows_the_breakout_trade(tmp_path):
+    broker = FakeBroker()
+    broker.at = et(10, 30, 5)
+    service, _ = service_for(tmp_path, broker)
+    service.breakout.bars = bars = FakeBars(broker)
+    service.breakout.entry_gate = None
+    bars.today[sig_index(1025):] = [100.6] * (78 - sig_index(1025))
+    service.refresh_breakout()
+    broker.prices['TQQQ'] = Decimal('51.00')
+    broker.at = et(10, 31)
+    service.refresh_breakout()
+    service.breakout.now = lambda: et(10, 31)
+    view = service.live_trade()
+    live = view['live_trade']
+    assert view['live_trade_error'] is None and live['engine'] == 'breakout' and live['symbol'] == 'TQQQ' and live['stage'] == 'open'
+    assert live['pnl']['percent'] == '2.00' and live['stop']['price'] == '46.00' and live['stop']['order']['working']
+    assert live['rule'] == {'at': f'{DAY}T11:30:00-04:00', 'line': '100.40', 'side': 'long'} and live['target'] is None
+    bars.today[sig_index(1125):] = [100.0] * (78 - sig_index(1125))
+    broker.at = et(11, 30, 5)
+    service.breakout.now = lambda: broker.at
+    service.refresh_breakout()
+    view = service.live_trade()
+    assert view['live_trade'] is None and view['last_trade']['symbol'] == 'TQQQ' and view['last_trade']['percent'] == '2.00'
+    assert view['last_trade']['exit_reason'] == 'QQQ moved back inside its normal range'

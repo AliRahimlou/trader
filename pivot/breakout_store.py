@@ -80,6 +80,12 @@ class BreakoutStore:
             row = db.execute('SELECT body FROM breakout_decisions ORDER BY at DESC, id DESC LIMIT 1').fetchone()
         return json.loads(row[0]) if row else None
 
+    def first_evaluated_day(self):
+        """The first day with a decision made from market bars (not only 'missed' records)."""
+        with self.connect() as db:
+            row = db.execute("SELECT MIN(day) FROM breakout_decisions WHERE json_extract(body,'$.bars_used')>0").fetchone()
+        return row[0] if row else None
+
     # Trades: one active row at most (unique partial index), restart-safe.
     def active_trade(self):
         with self.connect() as db:
@@ -106,6 +112,18 @@ class BreakoutStore:
             rows = db.execute('SELECT body FROM breakout_trades WHERE finished=1 AND day>=? ORDER BY rowid',
                               (since_day or '0000-00-00',)).fetchall()
         return [json.loads(row[0]) for row in rows]
+
+    def equity_before(self, day):
+        """Account equity at the latest entry on or before ``day`` (else the first after it), for reports."""
+        with self.connect() as db:
+            row = (db.execute("SELECT json_extract(body,'$.equity_at_entry') FROM breakout_trades WHERE day<=? "
+                              "AND json_extract(body,'$.equity_at_entry') IS NOT NULL ORDER BY rowid DESC LIMIT 1", (day,)).fetchone()
+                   or db.execute("SELECT json_extract(body,'$.equity_at_entry') FROM breakout_trades WHERE day>? "
+                                 "AND json_extract(body,'$.equity_at_entry') IS NOT NULL ORDER BY rowid LIMIT 1", (day,)).fetchone())
+        try:
+            return float(row[0]) if row else None
+        except (TypeError, ValueError):
+            return None
 
     def reserve_trade(self, trade):
         """Insert a new active trade. False if any trade is active or this ID was ever used."""

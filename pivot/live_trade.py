@@ -10,7 +10,7 @@ the broker clock, and returns what the owner watches:
 Missing or stale evidence is labelled, never filled in. Nothing here can change
 a trade or an order.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, DecimalException, ROUND_HALF_UP
 
 from .models import timestamp
@@ -264,3 +264,94 @@ def build_last_trade(trade):
             'gross_pnl': _money(_number(result.get('gross_pnl'))) if result.get('status') == 'verified_gross' else None,
             'percent': percent, 'status': result.get('status'), 'exit_reason': reason,
             'stop': trade.get('stop'), 'target': trade.get('target')}
+
+
+# ---------------------------------------------------------------- Same-Day Breakout (5.1)
+BREAKOUT_STAGES = {'entering': 'entering', 'holding': 'open', 'exiting': 'exiting'}
+BREAKOUT_EXITS = {
+    'signal_exit': 'QQQ moved back inside its normal range', 'signal_flip': 'QQQ broke out the other way',
+    'flatten_1555': 'End of day: everything is sold at 3:55 PM ET',
+    'catastrophic_stop': 'The 8% safety stop at Alpaca sold the shares',
+    'position_closed_outside_app': 'The shares were sold outside this app',
+}
+BREAKOUT_LABELS = {'long': 'Same-Day Breakout: QQQ up, holding TQQQ', 'short': 'Same-Day Breakout: QQQ down, holding SQQQ'}
+
+
+def breakout_exit_text(reason):
+    return BREAKOUT_EXITS.get(reason) or (str(reason).replace('_', ' ') if reason else None)
+
+
+def build_breakout_trade(view, *, stop_fraction, clock=None, now=None):
+    """The open breakout trade in the same shape as ``build_live_trade``, from the engine's own snapshot.
+
+    There is no price target: the trade is sold when a scheduled check finds QQQ
+    back inside the band, at the 8% safety stop, or at 3:55 PM ET.
+    """
+    trade = view.get('trade') if isinstance(view, dict) else None
+    if not isinstance(trade, dict):
+        return None
+    now = now or datetime.now(timezone.utc)
+    side = trade.get('side')
+    position = view.get('position') if isinstance(view.get('position'), dict) else {}
+    if position.get('symbol') != trade.get('symbol'):
+        position = {}
+    qty, entry = _number(trade.get('filled_qty')), _number(trade.get('entry_price'))
+    current, read_at = _number(position.get('current_price')), _at(view.get('last_tick_at'))
+    age = max(0, int((now - read_at).total_seconds())) if read_at else None
+    held = bool(qty and qty > 0 and entry and entry > 0)
+    row = next((t for t in view.get('trades_today') or [] if t.get('id') == trade.get('id')), {})
+    result = {
+        'trade_id': trade.get('id'), 'engine': 'breakout', 'symbol': trade.get('symbol'), 'direction': 'long',
+        'label': BREAKOUT_LABELS.get(side, 'Same-Day Breakout'), 'proxy': False, 'signal_direction': side,
+        'stage': BREAKOUT_STAGES.get(trade.get('stage'), 'attention'), 'amount': trade.get('notional'),
+        'entry': {'price': str(entry), 'qty': str(qty), 'cost': _money(entry * qty), 'at': row.get('created_at'),
+                  'source': 'fill'} if held else {},
+        'current': {'price': str(current), 'at': view.get('last_tick_at'), 'source': 'position', 'age_seconds': age,
+                    'fresh': age is not None and age <= FRESH_SECONDS} if current else None,
+        'pnl': None, 'stop': None, 'target': None, 'progress': None, 'session_exit': None, 'signal': None, 'rule': None,
+        'exit': {'reason': breakout_exit_text(trade.get('exit_reason'))} if trade.get('exit_reason') else None,
+        'message': None, 'track': []}
+    result['stage_text'] = STAGES[result['stage']]
+    if held and current:
+        change = current - entry
+        result['pnl'] = {'dollars': _money(change * qty), 'per_share': _money(change, '0.0001'),
+                         'percent': _ratio(change * 100, entry, '0.01'), 'r': None}
+    if held:
+        stop = entry * Decimal(str(stop_fraction))
+        working = bool(trade.get('stop_op')) and trade.get('stage') == 'holding'
+        result['stop'] = {'price': _money(stop), 'result_if_hit': _money((stop - entry) * qty),
+                          'result_percent': _ratio((stop - entry) * 100, entry, '0.01'),
+                          'distance_percent': _ratio((current - stop) * 100, current, '0.01') if current else None,
+                          'order': {'status': None, 'working': working, 'text': 'placed at Alpaca' if working else 'not placed yet'}}
+    bands = view.get('next_levels') if isinstance(view.get('next_levels'), dict) else {}
+    line = _number(bands.get('ub' if side == 'long' else 'lb'))
+    result['rule'] = {'at': view.get('next_decision_at'), 'line': _money(line), 'side': side}
+    clock = clock if isinstance(clock, dict) else {}
+    close = _at(clock.get('next_close')) if clock.get('is_open') is True else None
+    if close:
+        exit_at = close - timedelta(seconds=CLOSE_EXIT_SECONDS)
+        result['session_exit'] = {'at': exit_at.isoformat(), 'close_at': close.isoformat(),
+                                  'seconds_left': int((exit_at - now).total_seconds())}
+    return result
+
+
+def build_last_breakout_trade(trade):
+    """The latest finished breakout trade in the same shape as ``build_last_trade``."""
+    if not isinstance(trade, dict):
+        return None
+    qty, entry, exit_price = (_number(trade.get(k)) for k in ('filled_qty', 'entry_price', 'exit_price'))
+    if not qty or qty <= 0 or not entry or entry <= 0:
+        return None
+    gross = _number(trade.get('realized_pl'))
+    return {'trade_id': trade.get('id'), 'engine': 'breakout', 'symbol': trade.get('symbol'), 'quantity': str(qty),
+            'label': f'Same-Day Breakout ({"QQQ up" if trade.get("side") == "long" else "QQQ down"})',
+            'entry_price': str(entry), 'entered_at': trade.get('created_at'),
+            'exit_price': str(exit_price) if exit_price else None, 'completed_at': trade.get('completed_at'),
+            'gross_pnl': _money(gross), 'percent': _ratio((exit_price - entry) * 100, entry, '0.01') if exit_price else None,
+            'exit_reason': breakout_exit_text(trade.get('reason'))}
+
+
+def latest_trade(*trades):
+    """The one that finished last; a trade without a readable finish time never hides a dated one."""
+    known = [t for t in trades if t]
+    return max(known, key=lambda t: _at(t.get('completed_at')) or datetime.min.replace(tzinfo=timezone.utc), default=None)

@@ -97,3 +97,17 @@ test('the live card sits at the top of the page, outside the strategy view switc
   const call=app.slice(app.indexOf("new URL('live-trade',api)"),app.indexOf("new URL('live-trade',api)")+120);
   assert.doesNotMatch(call,/method|X-Pivot-Intent|body/);
 });
+
+test('a breakout trade shows its hourly check and safety stop instead of a price target',()=>{
+  const trade=live({engine:'breakout',symbol:'TQQQ',label:'Same-Day Breakout: QQQ up, holding TQQQ',proxy:false,signal:null,target:null,progress:null,track:[],
+    entry:{price:'50',qty:'2',cost:'100.00',at:'2026-09-23T14:30:03Z'},current:{price:'51',source:'position',age_seconds:4},pnl:{dollars:'2.00',percent:'2.00',r:null},
+    stop:{price:'46.00',result_if_hit:'-8.00',result_percent:'-8.00',distance_percent:'9.80',order:{status:null,text:'placed at Alpaca',working:true}},
+    rule:{at:'2026-09-23T18:30:00Z',line:'675.73',side:'long'},message:null});
+  const view=liveTradeView(trade,{now:NOW});
+  assert.equal(view.pnl,'+$2.00');assert.equal(view.pnlDetail,'+2.00%');assert.equal(view.stale,false);assert.equal(view.updated,'Price 4s ago');
+  assert.equal(liveTradeView(trade,{now:NOW,elapsed:60}).stale,true);
+  const html=liveTradeMarkup(trade,{now:NOW});
+  for(const words of ['Next check · 2:30 PM ET','Sells if QQQ is at or below $675.73','no fixed profit target','Stop $46.00','It never holds overnight'])assert.ok(html.includes(words),words);
+  assert.doesNotMatch(html,/Socrates|live-track|Target \$/);
+  assert.match(liveTradeMarkup({...trade,rule:{at:null,line:null,side:'short'}},{now:NOW}),/No more checks today/);
+});
