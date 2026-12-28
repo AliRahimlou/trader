@@ -32,6 +32,7 @@ from . import breakout as signal
 from . import capital, guardrails
 from .breakout_store import BreakoutStore
 from .broker import BREAKOUT_SYMBOLS, BrokerRejected
+from .crypto_markets import ALIASES
 from .deployment import DeploymentHold
 from .feeds import FeedError
 from .models import timestamp
@@ -62,6 +63,7 @@ START_DATE = '2026-04-02'
 START_EQUITY = Decimal('100.00')
 GOAL_DOLLARS = Decimal('1000.00')
 QUANTITY_PLACES = 9
+RECENT_TRADES = 10
 
 _journal = logging.getLogger('pivot.breakout.journal')
 
@@ -174,6 +176,7 @@ class BreakoutEngine:
         self._today_bars = None        # (ET day, [Bar5], fetched_at)
         self._decided = (None, set())  # (ET day, {decision ids})
         self._phase = None
+        self._message_day = None       # ET day the current message was last known to belong to
 
     # ------------------------------------------------------------------ helpers
     def _day(self, now):
@@ -215,12 +218,32 @@ class BreakoutEngine:
     def _position(reads, symbol):
         return next((p for p in reads.get('positions') or [] if p.get('symbol') == symbol), None)
 
+    def _crypto_owned(self):
+        """Instruments and client order ids of the crypto engine's own unfinished trades.
+
+        Read from its durable ledger. An unreadable ledger proves nothing, so the
+        exposure then counts as foreign.
+        """
+        if self.portfolio is None:
+            return set()
+        try:
+            return {(kind, trade['account_ref'], value) for trade in self.portfolio.active_trades()
+                    if trade['family_id'] == 'range_reversal'
+                    for kind, value in [('symbol', trade['symbol'])] + [
+                        ('order', op['payload']['client_order_id']) for op in trade['ops'].values()]}
+        except Exception:
+            return set()
+
     def _read_broker(self):
+        # A crypto trade can finish between the broker read and the ledger read.
+        # Ownership seen on either side of the read explains what the broker showed.
+        owned = self._crypto_owned()
         reads = {'account': self.broker.account(), 'positions': self.broker.positions(),
                  'orders': self.broker.orders(), 'clock': self.broker.clock()}
         if (not isinstance(reads['account'], dict) or not isinstance(reads['positions'], list)
                 or not isinstance(reads['orders'], list) or not isinstance(reads['clock'], dict)):
             raise FeedError('Broker state is invalid')
+        reads['crypto_owned'] = owned | self._crypto_owned()
         reads['at'] = self.now().isoformat()
         self.reads = deepcopy(reads)
         return reads
@@ -264,11 +287,19 @@ class BreakoutEngine:
                 self._manage(trade, reads, now)
         except (Waiting, FeedError, DeploymentHold) as exc:
             self.message = str(exc)
+        self._settle_message(now)
         try:
             self._decision_cycle(reads, now)
         except (Waiting, FeedError, DeploymentHold) as exc:
             self.message = str(exc)
         self._note_phase(now)
+
+    def _settle_message(self, now):
+        """A finished trade or a one-off wait is news for that day only, not a standing status."""
+        day = self._day(now)
+        if self._message_day is not None and self._message_day != day and self.bstore.active_trade() is None:
+            self.message = 'No open trade. Waiting for the next decision time.'
+        self._message_day = day
 
     def _idle_throttled(self, active, now):
         """Flat with the market closed: one broker read a minute is enough."""
@@ -330,19 +361,27 @@ class BreakoutEngine:
     def _hygiene(self, reads, now):
         """The account must hold nothing except this engine's one TQQQ or SQQQ position.
 
-        Budget-split mode may also hold proven crypto symbols; time-share requires
-        crypto to be flat before the equity window, so foreign crypto still blocks.
+        Budget-split mode may also hold crypto symbols. In time-share the crypto
+        engine's own recorded position is expected overnight and until its 10:20 ET
+        handoff: it blocks entries while it is held, but it is not an incident, which
+        would block the whole day. Any other crypto is foreign exposure.
         """
         blockers = []
         trade = self.bstore.active_trade()
         ours = {op['payload']['client_order_id'] for op in (trade or {}).get('ops', {}).values()}
         allow_crypto = capital.capital_mode() == capital.BUDGET_SPLIT
+        owned = reads.get('crypto_owned') or set()
+        account_ref = reads['account'].get('account_ref')
+        handoff = [row for row in reads['positions'] if ('symbol', account_ref, ALIASES.get(row.get('symbol'), row.get('symbol'))) in owned]
+        handoff += [row for row in reads['orders'] if ('order', account_ref, row.get('client_order_id')) in owned]
+        if handoff and not allow_crypto:
+            blockers.append('crypto_handoff')
         foreign_positions = sorted({p.get('symbol') or '?' for p in reads['positions']
-                                    if p.get('symbol') not in OUR_SYMBOLS
+                                    if p.get('symbol') not in OUR_SYMBOLS and p not in handoff
                                     and not (allow_crypto and capital.is_crypto_symbol(p.get('symbol')))})
         held = sorted({p['symbol'] for p in reads['positions'] if p.get('symbol') in OUR_SYMBOLS})
         foreign_orders = sorted({o.get('symbol') or '?' for o in reads['orders']
-                                 if not (o.get('client_order_id') or '').startswith(CLIENT_PREFIX)
+                                 if o not in handoff and not (o.get('client_order_id') or '').startswith(CLIENT_PREFIX)
                                  and not (allow_crypto and capital.is_crypto_symbol(o.get('symbol')))})
         if foreign_positions or foreign_orders:
             blockers.append('foreign_exposure')
@@ -969,6 +1008,9 @@ class BreakoutEngine:
                           prev_close=signal.previous_close(sessions, day))
             if history is None:
                 result['error'] = f'fewer than {signal.LOOKBACK_SESSIONS} prior full sessions with complete bars'
+            elif result['prev_close'] is None:
+                # Never cached as good: one late closing bar must not cost the whole day.
+                result['error'] = 'the previous session closing bar is missing'
             journal('history_loaded', day=day, sessions=len([s for s in sessions if s.complete]),
                     sigma_days=[s.day for s in history] if history else [], prev_close=result['prev_close'],
                     feed=self.config['history_feed'])
@@ -1052,7 +1094,8 @@ class BreakoutEngine:
         result = signal.decide(position, today, prev_close=history.get('prev_close'), history=history.get('history'),
                                decision_hm=hm, schedule_name=self.config['schedule'], shorts=self.config['shorts_enabled'])
         if result['action'] == 'skip':
-            if (now - bar_end).total_seconds() <= DECISION_DEADLINE_SECONDS - 5 and (data_error or 'bars' in (result['reason'] or '')):
+            if ((now - bar_end).total_seconds() <= DECISION_DEADLINE_SECONDS - 5
+                    and (data_error or history.get('error') or 'bars' in (result['reason'] or ''))):
                 self.message = 'Waiting for the completed decision bar.'
                 return  # Retry on the next tick inside the two-minute window.
             if data_error:
@@ -1100,7 +1143,7 @@ class BreakoutEngine:
                                                  'unrealized_pl', 'unrealized_plpc')}
                          for p in reads.get('positions') or [] if p.get('symbol') in OUR_SYMBOLS), None)
         schedule_hms = signal.schedule(self.config['schedule'])
-        next_decision = None
+        next_decision, next_levels = None, None
         try:
             session = self._calendar[1].get(day) if self._calendar and self._calendar[0] == day else None
             if session:
@@ -1109,14 +1152,20 @@ class BreakoutEngine:
                     at = session['open'].astimezone(signal.ET).replace(hour=end_hm // 100, minute=end_hm % 100)
                     if at > now:
                         next_decision = at.isoformat()
+                        sigma = (history.get('sigma') or {}).get(hm)
+                        if levels and sigma is not None:
+                            next_levels = {'at': next_decision,
+                                           'ub': max(levels['open'], levels['prev_close']) * (1 + sigma),
+                                           'lb': min(levels['open'], levels['prev_close']) * (1 - sigma)}
                         break
         except (AttributeError, TypeError, ValueError):
-            next_decision = None
+            next_decision, next_levels = None, None
+        finished = self.bstore.finished_trades()[-RECENT_TRADES:][::-1]
         return {'engine': ENGINE, 'policy': ENGINE_VERSION, 'phase': self.phase(now), 'live': self.live(),
                 'message': self.message, 'last_error': self.last_error, 'last_tick_at': self.last_tick_at,
                 'day': day, 'config': deepcopy(self.config),
                 'decision_times_et': [f'{signal.end_of(hm) // 100:02d}:{signal.end_of(hm) % 100:02d}' for hm in schedule_hms],
-                'next_decision_at': next_decision, 'levels': levels,
+                'next_decision_at': next_decision, 'next_levels': next_levels, 'levels': levels,
                 'history': {'sigma_days': [s.day for s in history['history']] if history.get('history') else [],
                             'prev_close': history.get('prev_close'), 'error': history.get('error')},
                 'last_decision': decisions[-1] if decisions else self.bstore.latest_decision(),
@@ -1128,6 +1177,9 @@ class BreakoutEngine:
                 'trades_today': [{k: t.get(k) for k in ('id', 'symbol', 'side', 'stage', 'filled_qty', 'entry_price',
                                                         'exit_price', 'realized_pl', 'reason', 'created_at', 'completed_at')}
                                  for t in trades],
+                'recent_trades': [{k: t.get(k) for k in ('id', 'day', 'symbol', 'side', 'filled_qty', 'entry_price', 'exit_price',
+                                                         'realized_pl', 'reason', 'created_at', 'completed_at')}
+                                  for t in finished if decimal(t.get('filled_qty') or '0') > 0],
                 'pnl_today': {'realized': str(realized),
                               'unrealized': position.get('unrealized_pl') if position else None},
                 'incidents_today': self.bstore.incidents_for_day(day),

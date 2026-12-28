@@ -88,3 +88,26 @@ def test_without_etf_prices_uses_a_labeled_3x_approximation(tmp_path, capsys):
 def test_requires_qqq():
     with pytest.raises(ValueError):
         bt.load({'TQQQ': []})
+
+
+def test_after_hours_prints_do_not_turn_a_half_day_into_a_full_session():
+    # 2026-11-27 closed at 13:00, but extended-hours trading fills every bar to 16:00.
+    rows, half = [], date(2026, 11, 27)
+    for day in (date(2026, 11, 25), half, date(2026, 11, 30)):
+        for hm in sig.START_KEYS:
+            start = datetime(day.year, day.month, day.day, hm // 100, hm % 100, tzinfo=sig.ET).astimezone(timezone.utc)
+            close = 105.0 if day == half and hm >= 1300 else 101.0
+            rows.append({'t': start.isoformat(), 'o': close, 'h': close, 'l': close, 'c': close, 'v': 10})
+    kept, skipped = bt.full_sessions(bt.load({'QQQ': rows})['QQQ'])
+    assert skipped == [half.isoformat()] and [s.day for s in kept] == ['2026-11-25', '2026-11-30']
+    every = bt.all_sessions(bt.load({'QQQ': rows})['QQQ'])
+    assert every[1].complete and not every[1].full
+    assert sig.previous_close(every, '2026-11-30') == 101.0, 'the 12:55 bar is the close, not the after-hours print'
+
+
+@pytest.mark.parametrize('day,expected', [
+    ('2019-07-03', True), ('2020-07-02', False), ('2021-07-02', False), ('2023-07-03', True), ('2025-07-03', True),
+    ('2026-07-02', False), ('2024-11-29', True), ('2026-11-27', True), ('2026-11-20', False),
+    ('2024-12-24', True), ('2026-12-24', True), ('2022-12-23', False), ('2026-12-23', False)])
+def test_early_closes(day, expected):
+    assert sig.early_close(date.fromisoformat(day)) is expected
