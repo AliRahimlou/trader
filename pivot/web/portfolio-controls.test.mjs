@@ -22,6 +22,7 @@ function harness({state=initial(),startup=false,clock=createDisplayClock}={}) {
   };
   const context=vm.createContext({URL,Date,money,esc,appStatus,createDisplayClock:clock,portfolioView,portfolioStatus,strategySettingsMatch,rangeFamilyView,rangeFamilyMarkup,cryptoQuantityLabel,cryptoHistoryMarkup,positionUnit,CRYPTO_MARKETS,CRYPTO_PAUSE_TOOLTIP,...readiness,
     bindStrategyView:(document,options)=>bindStrategyView(document,{...options,storage:()=>null}),
+    breakoutMarkup:()=>'',breakoutStatus:()=>null,scorecardMarkup:()=>'',
     location:{hostname:'example.test',port:''},AbortSignal:{timeout:()=>({})},setInterval(){},
     document:{baseURI:'https://example.test/pivot/',getElementById:element,querySelector:()=>({dataset:{}})},
     fetch:(url,options)=>new Promise((resolve,reject)=>calls.push({url:String(url),options,resolve,reject}))});
@@ -39,7 +40,7 @@ const updated=(state,settings)=>{const next=structuredClone(state);for(const [id
 
 test('loading and switching views never writes a permission or family setting',()=>{
   const h=harness({startup:true});
-  assert.equal(h.calls.length,1);assert.equal(h.calls[0].options.method,undefined);
+  assert.equal(h.calls.filter(call=>String(call.url).endsWith('/snapshot')).length,1);assert.equal(h.calls[0].options.method,undefined);
   const before=JSON.stringify(h.app.state().snapshot);
   for(const value of ['range_reversal','all','socrates']){h.element('strategy-view').value=value;h.fire('strategy-view','change');}
   assert.equal(writes(h).length,0);assert.equal(JSON.stringify(h.app.state().snapshot),before);

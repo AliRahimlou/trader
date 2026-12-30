@@ -58,6 +58,7 @@ test('every light theme token has a dark value in both the system and explicit d
 
 test('crypto sections stay in the page but out of the Socrates view, grayed when paused',()=>{
   assert.match(css,/#strategy-workspace\[data-view="socrates"\]~\.crypto-area\{display:none\}/);
+  assert.match(css,/#strategy-workspace\[data-view="breakout"\]~\.crypto-area\{display:none\}/);
   assert.match(css,/\.crypto-area\.is-paused \.crypto-section:not\(\.has-exposure\)\{opacity:[^;]+;filter:grayscale/,'an open crypto position or incident is never grayed out');
   assert.match(css,/\.family-card\.is-paused\{opacity:/);
   for(const id of ['range-family','crypto-watchlist','crypto-review','crypto-management'])
@@ -71,7 +72,7 @@ test('the default screen is the three owner cards, with engineering panels insid
   assert.match(html,/<summary>Show details<\/summary>/);
   for(const id of ['overview-balance','overview-position','overview-performance','live-status'])
     assert.ok(html.indexOf(`id="${id}"`)<html.indexOf('id="app-details"'),`${id} is on the default screen`);
-  for(const id of ['strategy-view','socrates-readiness','look-left','breakout-card','strategy-controls','socrates-rules'])
+  for(const id of ['strategy-view','socrates-readiness','look-left','breakout-card','scorecard','strategy-controls','socrates-rules'])
     assert.ok(html.indexOf(`id="${id}"`)>html.indexOf('id="app-details"'),`${id} sits inside details`);
   assert.match(html,/In cash — no open trade/);
   assert.ok(html.indexOf('id="live-dialog"')<html.indexOf('id="app-details"'),'the Live confirmation dialog stays available');

@@ -52,12 +52,14 @@
 <details id="app-details" class="app-details">
 <summary>Show details</summary>
 <div class="app-details-body">
-<label class="strategy-select-label" for="strategy-view">View<select id="strategy-view" aria-describedby="strategy-view-note"><option value="socrates">Socrates</option><option value="range_reversal">Crypto (paused)</option><option value="all">Everything</option></select></label>
-<p id="strategy-view-note" class="strategy-view-note" role="status">Showing Socrates. Changing this view does not change trading.</p>
+<label class="strategy-select-label" for="strategy-view">View<select id="strategy-view" aria-describedby="strategy-view-note"><option value="breakout">Same-Day Breakout</option><option value="socrates">Socrates (not trading)</option><option value="range_reversal">Crypto (paused)</option><option value="all">Everything</option></select></label>
+<p id="strategy-view-note" class="strategy-view-note" role="status">Showing Same-Day Breakout, the only strategy that trades. Changing this view does not change trading.</p>
 
 <div id="live-trade" class="live-trade-slot" hidden></div>
 
 <section id="breakout-card" class="card breakout-card" aria-labelledby="breakout-title"><p class="muted">Waiting for the Same-Day Breakout engine…</p></section>
+
+<section id="scorecard" class="card scorecard" aria-labelledby="scorecard-title"><p class="muted">Loading the scorecard…</p></section>
 
 <section id="socrates-readiness" class="card hero" aria-labelledby="readiness-title">
   <div class="hero-title-row"><h1 id="readiness-title">Socrates</h1><span class="hero-sub">Nasdaq levels · QQQ longs · 10 AM–12 PM ET</span></div>
