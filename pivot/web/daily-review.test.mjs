@@ -175,6 +175,7 @@ function appHarness(snapshotReport=report()){
   const element=id=>{if(!nodes.has(id))nodes.set(id,{value:'',textContent:'',innerHTML:'',dataset:{},listeners:{},hidden:false,
     addEventListener(type,handler){this.listeners[type]=handler;},querySelectorAll(){return [];}});return nodes.get(id);};
   const context=vm.createContext({...model,...families,...daily,esc:model.escape,URL,Date,AbortSignal:{timeout:()=>({})},
+    breakoutMarkup:()=>'',breakoutStatus:()=>null,scorecardMarkup:()=>'',
     location:{port:'',hostname:'example.test'},document:{baseURI:'https://example.test/pivot/',getElementById:element,activeElement:null},setInterval(){},
     fetch:(url,options)=>new Promise((resolve,reject)=>calls.push({url:String(url),options,resolve,reject}))});
   vm.runInContext(appSource+`\nrenderStrategyFamilies=()=>{};renderStrategyControls=()=>{};

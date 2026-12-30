@@ -173,6 +173,7 @@ function harness(state) {
   };
   const context=vm.createContext({URL,Date,...model,esc:model.escape,...families,...readiness,
     bindStrategyView:(document,options)=>families.bindStrategyView(document,{...options,storage:()=>null}),
+    breakoutMarkup:()=>'',breakoutStatus:()=>null,scorecardMarkup:()=>'',
     location:{hostname:'example.test',port:''},AbortSignal:{timeout:()=>({})},setInterval(){},
     document:{baseURI:'https://example.test/pivot/',getElementById:element,querySelector:()=>({dataset:{}})},
     fetch:(url,options)=>new Promise((resolve,reject)=>calls.push({url:String(url),options,resolve,reject})),...overview});

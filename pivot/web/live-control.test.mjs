@@ -19,6 +19,7 @@ function harness(enabled=false) {
     return elements.get(id);
   };
   const context=vm.createContext({URL,portfolioView,createDisplayClock,bindStrategyView:(document,options)=>bindStrategyView(document,{...options,storage:()=>null}),location:{port:'',hostname:'example.test'},
+    breakoutMarkup:()=>'',breakoutStatus:()=>null,scorecardMarkup:()=>'',
     document:{baseURI:'https://example.test/pivot/',getElementById:element,querySelector:()=>badge},
     Date:{now:()=>now},AbortSignal:{timeout:milliseconds=>({milliseconds})},setInterval(){},
     fetch:(url,options)=>new Promise((resolve,reject)=>calls.push({url:String(url),options,resolve,reject}))});

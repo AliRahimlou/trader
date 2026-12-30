@@ -56,6 +56,8 @@ SCENARIOS = {
     'sold': 'No open trade; the last trade sold at the session close today',
     'paused': 'Socrates paused by the app after a rejected order',
     'closed': 'Market closed',
+    'breakout_flat': 'Same-Day Breakout flat, scorecard waiting for the next close',
+    'breakout_open': 'Simulated open TQQQ breakout trade with a scored day',
 }
 
 
@@ -233,7 +235,62 @@ class FixtureService(Service):
             self._contract(result, now, review)
         return result
 
-    def live_trade(self, state=None):
+    def breakout_snapshot(self, account=None):
+        """Display-only Same-Day Breakout view for the fixture page."""
+        now = datetime.now(timezone.utc)
+        open_trade = self.scenario == 'breakout_open'
+        day = now.astimezone(ET).date().isoformat()
+        next_decision = (now + timedelta(minutes=25)).isoformat()
+        view = {
+            'engine': 'same-day-breakout', 'phase': 'holding' if open_trade else 'idle',
+            'live': True, 'message': 'Holding TQQQ.' if open_trade else 'No open trade. Waiting for the next decision time.',
+            'last_error': None, 'last_broker_read_failure_at': None, 'last_tick_at': iso(now - timedelta(seconds=4)),
+            'day': day, 'config': {'schedule': 'reference', 'shorts_enabled': True, 'live_feed': 'iex', 'history_feed': 'sip'},
+            'decision_times_et': ['10:30', '11:30', '12:30', '13:30', '14:30', '15:30'],
+            'next_decision_at': next_decision,
+            'next_levels': {'at': next_decision, 'ub': 401.6, 'lb': 397.4},
+            'levels': {'open': 400.0, 'prev_close': 399.0,
+                       'latest': {'close': 402.5 if open_trade else 400.1, 'ub': 401.6, 'lb': 397.4, 'vwap': 401.1, 'sigma': 0.004},
+                       'bars': 24},
+            'last_decision': {'id': f'{day}T1030', 'day': day, 'decided_at': iso(now - timedelta(minutes=20)),
+                              'action': 'enter_long' if open_trade else 'none', 'reason': None,
+                              'outcome': {'result': 'submitted', 'trade_id': 'fx-tqqq'} if open_trade else {'result': 'none'}},
+            'position': {'symbol': 'TQQQ', 'qty': '1.8', 'avg_entry_price': '50.00', 'current_price': '51.00',
+                         'market_value': '91.80', 'unrealized_pl': '1.80', 'unrealized_plpc': '0.02'} if open_trade else None,
+            'trade': {'id': 'fx-tqqq', 'symbol': 'TQQQ', 'side': 'long', 'stage': 'holding', 'filled_qty': '1.8',
+                      'entry_price': '50.00', 'notional': '90.00', 'stop_op': {'state': 'attempted'}, 'exit_reason': None} if open_trade else None,
+            'trades_today': [{'id': 'fx-tqqq', 'symbol': 'TQQQ', 'side': 'long', 'stage': 'holding', 'filled_qty': '1.8',
+                              'entry_price': '50.00', 'exit_price': None, 'realized_pl': None, 'reason': None,
+                              'created_at': iso(now - timedelta(minutes=20)), 'completed_at': None}] if open_trade else [],
+            'recent_trades': [], 'pnl_today': {'realized': '0.00', 'unrealized': '1.80' if open_trade else None},
+            'entries_blocked_by': [], 'incidents_today': [],
+            'goal': {'target': '1000.00', 'equity': '92.14', 'progress_pct': '9.2',
+                     'net_deposits_since_start': '0.00', 'trading_pnl_since_start': '1.80' if open_trade else '0.00'},
+        }
+        return view
+
+    def scorecard_view(self, days=30):
+        """Saved scorecard fixture; the page only reads this."""
+        if self.scenario != 'breakout_open':
+            return {'status': 'waiting', 'version': 1, 'error': None,
+                    'summary': {'days': 0, 'from': None, 'to': None, 'grades': {}, 'trades': 0, 'wins': 0,
+                                'win_rate': None, 'expected_win_rate': 0.45, 'live_pnl': 0, 'expected_pnl': 0,
+                                'average_slip': None, 'cost_assumption': 0.0003, 'decisions_made': 0,
+                                'decisions_expected': 0, 'decisions_agree': 0, 'judge_after_trades': 30,
+                                'enough_trades': False},
+                    'days': []}
+        day = datetime.now(timezone.utc).astimezone(ET).date().isoformat()
+        return {'status': 'available', 'version': 1, 'error': None,
+                'summary': {'days': 1, 'from': day, 'to': day, 'grades': {'good': 1}, 'trades': 1, 'wins': 1,
+                            'win_rate': 1.0, 'expected_win_rate': 0.45, 'live_pnl': 1.80, 'expected_pnl': 1.80,
+                            'average_slip': 0.0002, 'cost_assumption': 0.0003, 'decisions_made': 6,
+                            'decisions_expected': 6, 'decisions_agree': 6, 'judge_after_trades': 30,
+                            'enough_trades': False},
+                'days': [{'day': day, 'grade': 'good', 'live_pnl': 1.80, 'expected_pnl': 1.80,
+                          'notes': ['Every decision was made and every trade matched the rules.'],
+                          'trades': [{'status': 'matched', 'symbol': 'TQQQ', 'time': '10:30'}]}]}
+
+    def live_trade(self, state=None, breakout=None):
         """Fixture live view: the real builder over a synthetic PSQ trade whose price drifts with the clock."""
         import math
         from pivot.live_trade import build_live_trade
@@ -245,6 +302,12 @@ class FixtureService(Service):
                 'entry_price': '37.26', 'entered_at': iso(entered), 'exit_price': '37.3900', 'completed_at': iso(now - timedelta(minutes=3)),
                 'gross_pnl': '0.05', 'percent': '0.35', 'status': 'verified_gross',
                 'exit_reason': 'Closing the position before the session ends', 'stop': '36.71', 'target': '38.02'}}
+        if self.scenario == 'breakout_open':
+            from pivot.breakout_engine import STOP_FRACTION
+            from pivot.live_trade import build_breakout_trade
+            live = build_breakout_trade(self.breakout_snapshot(), stop_fraction=STOP_FRACTION,
+                                        clock={'is_open': True, 'next_close': iso(now + timedelta(minutes=88))}, now=now)
+            return {'live_trade': live, 'last_trade': None, 'live_trade_error': None}
         if self.scenario not in ('psq', 'down'):
             return {'live_trade': None, 'last_trade': None, 'live_trade_error': None}
         sign = 1 if self.scenario == 'psq' else -1
@@ -297,6 +360,11 @@ class FixtureService(Service):
             positions = [{'symbol': 'PSQ', 'qty': '0.4025', 'side': 'long', 'asset_class': 'us_equity',
                           'market_value': '15.04', 'unrealized_pl': '0.04'}]
             orders = [{'symbol': 'PSQ', 'side': 'sell', 'qty': '0.4025', 'type': 'stop', 'status': 'new'}]
+        if self.scenario == 'breakout_open':
+            positions = [{'symbol': 'TQQQ', 'qty': '1.8', 'side': 'long', 'asset_class': 'us_equity',
+                          'market_value': '91.80', 'unrealized_pl': '1.80', 'current_price': '51.00',
+                          'avg_entry_price': '50.00', 'unrealized_plpc': '0.02'}]
+            orders = [{'symbol': 'TQQQ', 'side': 'sell', 'qty': '1.8', 'type': 'stop', 'status': 'new'}]
         frames = lambda at: [{'label': label, 'count': count, 'latest_at': iso(at), 'status': 'current',
                               'valid_until': iso(now + timedelta(minutes=5)), 'reason': ''}
                              for label, count in (('15-minute', 120), ('1-hour', 30), ('4-hour', 50), ('Daily', 60))]
