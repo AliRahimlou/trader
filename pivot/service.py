@@ -123,6 +123,13 @@ class Service:
         from .shadow_store import ShadowStore
         self.shadow_store = ShadowStore(str(store.path) + '.shadow.sqlite3')
         self.shadow = ShadowLane(self.shadow_store, quotes=self._shadow_quote, account=self._shadow_account)
+        self.scorecard = None
+        if self.breakout is not None and callable(getattr(feeds, 'stock_calendar', None)):
+            try:
+                from .scorecard import Scorecard
+                self.scorecard = Scorecard(self.breakout.bstore, feeds, str(store.path) + '.scorecard.sqlite3')
+            except Exception:
+                logger.exception('Scorecard is unavailable; trading is unaffected')
         self.activity_ledger = None
         self.daily_reviews = None
         self.review_collection = {'status': 'starting', 'last_attempt_at': None,
@@ -333,6 +340,10 @@ class Service:
                     self.deposits.refresh()  # Goal tracker only; hourly, never on the trading path.
                 except Exception:
                     pass
+            try:
+                self.refresh_scorecard()  # After the close only; reads market history, never trades.
+            except Exception:
+                logger.exception('Scorecard refresh failed; trading is unaffected')
             with self.lock:
                 ready = self.state.get('account_at') is not None
             self.stop_event.wait(300 if ready else 30)
@@ -566,6 +577,21 @@ class Service:
             with self.lock:
                 self.state['input_archive'] = {'status':'unavailable',
                     'detail':'Complete input history could not be saved. Check archive storage; decision summaries remain separate.'}
+
+    def refresh_scorecard(self, now=None):
+        """Reporting thread only. A failure is shown on the card and retried later."""
+        if self.scorecard is None:
+            return
+        try:
+            self.scorecard.refresh(now)
+        except Exception:
+            self.scorecard.error = 'The latest day could not be scored; trying again soon.'
+            logger.exception('Scorecard refresh failed')
+
+    def scorecard_view(self, days=30):
+        if self.scorecard is None:
+            return {'status': 'unavailable', 'error': 'The scorecard is not available in this runtime.', 'summary': None, 'days': []}
+        return self.scorecard.view(days)
 
     def refresh_breakout(self):
         self.breakout.tick()
